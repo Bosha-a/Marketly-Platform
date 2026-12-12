@@ -72,6 +72,18 @@ def test_fake_providers_rejected_in_production() -> None:
             fake_providers=True,
         )
 
+    staging_cfg = Settings(
+        _env_file=None,
+        environment="staging",
+        supabase_url="https://example.supabase.co",
+        supabase_anon_key="anon-key",
+        supabase_service_role_key="service-role-key",
+        database_url="postgresql://postgres:postgres@127.0.0.1:54322/postgres",
+        cors_origins="https://app.marketly.example",
+        fake_providers=True,
+    )
+    assert staging_cfg.fake_providers is True
+
 
 def test_invalid_cors_origins_rejected() -> None:
     """CORS_ORIGINS requires at least one valid absolute http(s) origin."""
@@ -125,6 +137,30 @@ def test_verify_timeout_s_default_and_bounds() -> None:
     for bad_timeout in (0, -1.0, 10.5):
         with pytest.raises(ValidationError, match="verify_timeout_s"):
             Settings(**base_kwargs, verify_timeout_s=bad_timeout)  # type: ignore[arg-type]
+
+
+def test_caption_and_image_timeout_s_defaults_and_bounds() -> None:
+    """caption_timeout_s (1..300) and image_timeout_s (1..600) enforce defaults and bounds."""
+    base_kwargs: dict[str, object] = {
+        "_env_file": None,
+        "environment": "development",
+        "supabase_url": "http://127.0.0.1:54321",
+        "supabase_anon_key": "anon-key",
+        "supabase_service_role_key": "service-role-key",
+        "database_url": "postgresql://postgres:postgres@127.0.0.1:54322/postgres",
+        "cors_origins": "http://localhost:3000",
+    }
+    default_cfg = Settings(**base_kwargs)  # type: ignore[arg-type]
+    assert default_cfg.caption_timeout_s == 60.0
+    assert default_cfg.image_timeout_s == 120.0
+
+    for bad_caption in (0.5, 301.0):
+        with pytest.raises(ValidationError, match="caption_timeout_s"):
+            Settings(**base_kwargs, caption_timeout_s=bad_caption)  # type: ignore[arg-type]
+
+    for bad_image in (0.5, 601.0):
+        with pytest.raises(ValidationError, match="image_timeout_s"):
+            Settings(**base_kwargs, image_timeout_s=bad_image)  # type: ignore[arg-type]
 
 
 def _remote_db_settings(**extra: object) -> Settings:

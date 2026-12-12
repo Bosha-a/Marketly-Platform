@@ -279,9 +279,49 @@ async def test_get_key_for_job_mark_invalid_and_remove_us2() -> None:
     assert after_del_exc.value.code == CREDENTIALS_MISSING
 
 
-async def test_live_mode_without_adapters_keeps_reads_working_and_reports_unavailable() -> None:
-    """With FAKE_PROVIDERS=false (staging/production) before feature 006, listing and
-    removing still work; saving stores the key and reports the provider as unreachable."""
+async def test_get_verifier_delegates_to_provider_adapter_and_maps_provider_error() -> None:
+    from app.providers import ProviderError, close_http_client, open_http_client
+    from app.services.credentials.verifier import get_verifier
+
+    verifier = get_verifier(_settings(fake_providers=True))
+    await verifier.verify(Provider.OPENAI, SecretStr("fake-" + "valid-" + "0" * 12))
+
+    with pytest.raises(VerificationFailed) as bad_exc:
+        await verifier.verify(Provider.OPENAI, SecretStr("fake-" + "invalid-" + "0" * 10))
+    assert bad_exc.value.code == PROVIDER_INVALID_CREDENTIALS
+
+    # Verify adapter ProviderError maps to VerificationFailed(err.code) when fake_providers=False
+    class _UnavailableAdapter:
+        provider = Provider.OPENAI
+
+        async def verify_credentials(self, key: SecretStr, *, timeout_s: float) -> None:
+            _ = (key, timeout_s)
+            raise ProviderError("provider.unavailable", detail="503 from upstream")
+
+    await open_http_client()
+    try:
+        from app.services.credentials import verifier as verifier_mod
+
+        orig_get_adapter = verifier_mod.get_adapter
+        verifier_mod.get_adapter = lambda p, *, settings=None: _UnavailableAdapter()  # type: ignore[assignment]
+        try:
+            real_verifier = get_verifier(_settings(fake_providers=False))
+            with pytest.raises(VerificationFailed) as err_exc:
+                await real_verifier.verify(Provider.OPENAI, SecretStr("sk-" + "a" * 24))
+            assert err_exc.value.code == "provider.unavailable"
+        finally:
+            verifier_mod.get_adapter = orig_get_adapter
+    finally:
+        await close_http_client()
+
+
+async def test_live_mode_uses_provider_adapter_and_reports_unavailable_on_503() -> None:
+    """With FAKE_PROVIDERS=false, listing still works and saving calls the real adapter."""
+    import httpx
+    import respx
+
+    from app.providers import close_http_client, open_http_client
+
     store = _FakeStore()
     service = CredentialsService(_settings(fake_providers=False), store=store)
     user_id = uuid4()
@@ -289,8 +329,17 @@ async def test_live_mode_without_adapters_keeps_reads_working_and_reports_unavai
     items = await service.list_status(user_id)
     assert [item.configured for item in items] == [False, False]
 
-    with pytest.raises(ApiError) as excinfo:
-        await service.save(user_id, Provider.OPENAI, SecretStr("sk-" + "a" * 40))
+    await open_http_client()
+    try:
+        with respx.mock() as mock:
+            mock.get("https://api.openai.com/v1/models").mock(
+                return_value=httpx.Response(503, text="upstream down")
+            )
+            with pytest.raises(ApiError) as excinfo:
+                await service.save(user_id, Provider.OPENAI, SecretStr("sk-" + "a" * 40))
+    finally:
+        await close_http_client()
+
     assert excinfo.value.status == 502
     assert excinfo.value.code == "provider.unavailable"
     assert excinfo.value.details == {"key_saved": True}

@@ -26,6 +26,10 @@ User-supplied OpenAI and Google Gemini API keys (`BYOK`, Article IV.1) are encry
 - Deleting a user from `auth.users` cascades (`on delete cascade`) to `public.provider_credentials`.
 - Every deleted `public.provider_credentials` row fires `private.on_credential_deleted()`, deleting its `vault.secrets` row atomically in the same transaction so zero secrets are left orphaned.
 
+## Verification Integration
+
+- `app.services.credentials.verifier.get_verifier()` delegates verification to Feature 006's `get_adapter(provider).verify_credentials(key, timeout_s=settings.verify_timeout_s)` (`FakeAdapter` when `FAKE_PROVIDERS=true`, or `GeminiAdapter` / `OpenAIAdapter` otherwise) and converts `ProviderError` into `VerificationFailed(err.code)`.
+
 ## What Support Must Never Do
 
 - **Never** read, export, decrypt, log, or ask users to share raw API keys in support tickets, chats, or diagnostics.

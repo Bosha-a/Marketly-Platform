@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from typing import Any, Literal
+from typing import Any, Final, Literal
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, Request
@@ -35,12 +35,14 @@ CREDENTIALS_BAD_FORMAT = "credentials.bad_format"
 CREDENTIALS_MISSING = "credentials.missing"
 CREDENTIALS_INVALID = "credentials.invalid"
 CREDENTIALS_NOT_FOUND = "credentials.not_found"
-PROVIDER_INVALID_CREDENTIALS = "provider.invalid_credentials"
-PROVIDER_QUOTA_EXCEEDED = "provider.quota_exceeded"
-PROVIDER_TIMEOUT = "provider.timeout"
-PROVIDER_UNAVAILABLE = "provider.unavailable"
-PROVIDER_RATE_LIMITED = "provider.rate_limited"
-PROVIDER_BAD_RESPONSE = "provider.bad_response"
+PROVIDER_INVALID_CREDENTIALS: Final = "provider.invalid_credentials"
+PROVIDER_QUOTA_EXCEEDED: Final = "provider.quota_exceeded"
+PROVIDER_CONTENT_BLOCKED: Final = "provider.content_blocked"
+PROVIDER_MODEL_UNAVAILABLE: Final = "provider.model_unavailable"
+PROVIDER_TIMEOUT: Final = "provider.timeout"
+PROVIDER_UNAVAILABLE: Final = "provider.unavailable"
+PROVIDER_RATE_LIMITED: Final = "provider.rate_limited"
+PROVIDER_BAD_RESPONSE: Final = "provider.bad_response"
 INTERNAL_ERROR = "internal.error"
 NOT_IMPLEMENTED = "not_implemented"
 
@@ -64,6 +66,8 @@ ERROR_CODE_CATALOG: tuple[str, ...] = (
     CREDENTIALS_NOT_FOUND,
     PROVIDER_INVALID_CREDENTIALS,
     PROVIDER_QUOTA_EXCEEDED,
+    PROVIDER_CONTENT_BLOCKED,
+    PROVIDER_MODEL_UNAVAILABLE,
     PROVIDER_TIMEOUT,
     PROVIDER_UNAVAILABLE,
     PROVIDER_RATE_LIMITED,

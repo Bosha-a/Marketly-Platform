@@ -2,6 +2,7 @@
 # One glob per line. Lockfiles are intentionally excluded; dependency changes are gated via manifests.
 
 apps/api/app/auth/**
+apps/api/app/providers/**
 apps/api/app/security/**
 apps/api/app/services/credentials/**
 apps/api/app/logging.py
