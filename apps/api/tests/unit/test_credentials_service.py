@@ -48,6 +48,7 @@ class _FakeStore:
         self.secrets: dict[tuple[UUID, Provider], str] = {}
         self.rows: dict[tuple[UUID, Provider], CredentialStatus] = {}
         self.revisions: dict[tuple[UUID, Provider], UUID] = {}
+        self.checked_at: dict[tuple[UUID, Provider], datetime] = {}
         self.save_redacted_in_ctx = False
 
     async def save(self, user_id: UUID, provider: Provider, key: SecretStr, key_hint: str) -> UUID:
@@ -65,6 +66,7 @@ class _FakeStore:
         )
         revision = uuid4()
         self.revisions[(user_id, provider)] = revision
+        self.checked_at.pop((user_id, provider), None)
         return revision
 
     async def read(self, user_id: UUID, provider: Provider) -> StoredKey | None:
@@ -94,10 +96,16 @@ class _FakeStore:
         status: Literal["unverified", "valid", "invalid"],
         error_code: str | None,
         verified: bool,
+        checked_at: datetime,
     ) -> CredentialStatus | None:
         row = self.rows.get((user_id, provider))
         if row is None or self.revisions.get((user_id, provider)) != revision:
             return None
+        # Mirrors private.set_credential_status: a later-started check wins.
+        previous = self.checked_at.get((user_id, provider))
+        if previous is not None and previous > checked_at:
+            return None
+        self.checked_at[(user_id, provider)] = checked_at
         self.rows[(user_id, provider)] = CredentialStatus(
             provider=row.provider,
             configured=True,
@@ -279,9 +287,49 @@ async def test_get_key_for_job_mark_invalid_and_remove_us2() -> None:
     assert after_del_exc.value.code == CREDENTIALS_MISSING
 
 
-async def test_live_mode_without_adapters_keeps_reads_working_and_reports_unavailable() -> None:
-    """With FAKE_PROVIDERS=false (staging/production) before feature 006, listing and
-    removing still work; saving stores the key and reports the provider as unreachable."""
+async def test_get_verifier_delegates_to_provider_adapter_and_maps_provider_error() -> None:
+    from app.providers import ProviderError, close_http_client, open_http_client
+    from app.services.credentials.verifier import get_verifier
+
+    verifier = get_verifier(_settings(fake_providers=True))
+    await verifier.verify(Provider.OPENAI, SecretStr("fake-" + "valid-" + "0" * 12))
+
+    with pytest.raises(VerificationFailed) as bad_exc:
+        await verifier.verify(Provider.OPENAI, SecretStr("fake-" + "invalid-" + "0" * 10))
+    assert bad_exc.value.code == PROVIDER_INVALID_CREDENTIALS
+
+    # Verify adapter ProviderError maps to VerificationFailed(err.code) when fake_providers=False
+    class _UnavailableAdapter:
+        provider = Provider.OPENAI
+
+        async def verify_credentials(self, key: SecretStr, *, timeout_s: float) -> None:
+            _ = (key, timeout_s)
+            raise ProviderError("provider.unavailable", detail="503 from upstream")
+
+    await open_http_client()
+    try:
+        from app.services.credentials import verifier as verifier_mod
+
+        orig_get_adapter = verifier_mod.get_adapter
+        verifier_mod.get_adapter = lambda p, *, settings=None: _UnavailableAdapter()  # type: ignore[assignment]
+        try:
+            real_verifier = get_verifier(_settings(fake_providers=False))
+            with pytest.raises(VerificationFailed) as err_exc:
+                await real_verifier.verify(Provider.OPENAI, SecretStr("sk-" + "a" * 24))
+            assert err_exc.value.code == "provider.unavailable"
+        finally:
+            verifier_mod.get_adapter = orig_get_adapter
+    finally:
+        await close_http_client()
+
+
+async def test_live_mode_uses_provider_adapter_and_reports_unavailable_on_503() -> None:
+    """With FAKE_PROVIDERS=false, listing still works and saving calls the real adapter."""
+    import httpx
+    import respx
+
+    from app.providers import close_http_client, open_http_client
+
     store = _FakeStore()
     service = CredentialsService(_settings(fake_providers=False), store=store)
     user_id = uuid4()
@@ -289,8 +337,17 @@ async def test_live_mode_without_adapters_keeps_reads_working_and_reports_unavai
     items = await service.list_status(user_id)
     assert [item.configured for item in items] == [False, False]
 
-    with pytest.raises(ApiError) as excinfo:
-        await service.save(user_id, Provider.OPENAI, SecretStr("sk-" + "a" * 40))
+    await open_http_client()
+    try:
+        with respx.mock() as mock:
+            mock.get("https://api.openai.com/v1/models").mock(
+                return_value=httpx.Response(503, text="upstream down")
+            )
+            with pytest.raises(ApiError) as excinfo:
+                await service.save(user_id, Provider.OPENAI, SecretStr("sk-" + "a" * 40))
+    finally:
+        await close_http_client()
+
     assert excinfo.value.status == 502
     assert excinfo.value.code == "provider.unavailable"
     assert excinfo.value.details == {"key_saved": True}
@@ -344,3 +401,35 @@ async def test_mark_invalid_for_a_replaced_revision_leaves_the_new_key_alone() -
 
     stored = next(i for i in await service.list_status(uid) if i.provider == Provider.OPENAI)
     assert stored.status == "valid"
+
+
+async def test_late_older_check_never_overwrites_a_newer_result_for_the_same_key() -> None:
+    """Two rechecks of one key revision: the one that started later keeps its result."""
+    uid = uuid4()
+    store = _FakeStore()
+    key = SecretStr("fake-" + "valid-" + "0" * 12)
+    await CredentialsService(_settings(), store=store, verifier=_RecordingVerifier()).save(
+        uid, Provider.OPENAI, key
+    )
+    slow_accepts = CredentialsService(
+        _settings(), store=store, verifier=_RecordingVerifier(delay_s=0.2)
+    )
+    fast_rejects = CredentialsService(
+        _settings(),
+        store=store,
+        verifier=_RecordingVerifier(error_code=PROVIDER_INVALID_CREDENTIALS),
+    )
+
+    async def reject_meanwhile() -> CredentialStatus:
+        await asyncio.sleep(0.05)
+        return await fast_rejects.verify(uid, Provider.OPENAI)
+
+    old_result, new_result = await asyncio.gather(
+        slow_accepts.verify(uid, Provider.OPENAI), reject_meanwhile()
+    )
+
+    # The slow check reports its own decision, but the newer rejection is what's stored.
+    assert old_result.status == "valid"
+    assert new_result.status == "invalid"
+    stored = next(i for i in await store.list(uid) if i.provider == Provider.OPENAI)
+    assert stored.status == "invalid"

@@ -2,6 +2,7 @@
 # Enforcement is performed by .github/workflows/owner-signoff.yml, not CODEOWNERS.
 
 /apps/api/app/auth/** @Bosha-a
+/apps/api/app/providers/** @Bosha-a
 /apps/api/app/security/** @Bosha-a
 /apps/api/app/services/credentials/** @Bosha-a
 /apps/api/app/logging.py @Bosha-a

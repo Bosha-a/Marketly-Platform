@@ -19,6 +19,7 @@ from app.config import Settings, get_settings
 from app.errors import REQUEST_MALFORMED, build_error_response, install_error_handlers
 from app.logging import install_redaction
 from app.middleware.request_id import RequestIdMiddleware, UnhandledErrorMiddleware
+from app.providers import close_http_client, open_http_client
 from app.routers.brand_kits import router as brand_kits_router
 from app.routers.content import router as content_router
 from app.routers.credentials import router as credentials_router
@@ -122,9 +123,11 @@ def create_app(
         owns_client = http_client is None
         client = http_client if http_client is not None else httpx.AsyncClient(timeout=5.0)
         app_instance.state.jwks = JwksCache(client, jwks_url)
+        await open_http_client()
         try:
             yield
         finally:
+            await close_http_client()
             await close_pool()
             if owns_client:
                 await client.aclose()

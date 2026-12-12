@@ -35,8 +35,8 @@ class Settings(BaseSettings):
     cors_origins: Annotated[list[str], NoDecode]
     jwt_mode: Literal["jwks", "hs256"] = "jwks"
     supabase_jwt_secret: SecretStr | None = None
-    caption_timeout_s: float = Field(default=60.0, gt=0)
-    image_timeout_s: float = Field(default=120.0, gt=0)
+    caption_timeout_s: float = Field(default=60.0, ge=1, le=300)
+    image_timeout_s: float = Field(default=120.0, ge=1, le=600)
     verify_timeout_s: float = Field(default=8.0, gt=0, le=10)
     fake_providers: bool = False
     # PEM text of the CA that signs the database's TLS certificate (for Supabase, the
