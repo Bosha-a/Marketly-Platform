@@ -40,6 +40,9 @@ _IMAGE_SIZE_MAP: dict[AspectRatio, str] = {
     "1.91:1": "1536x1024",
 }
 
+# The Responses API rejects ``max_output_tokens`` below 16.
+_MIN_OUTPUT_TOKENS = 16
+
 _BLOCKED_CODES: frozenset[str] = frozenset({"content_policy_violation", "moderation_blocked"})
 
 
@@ -164,7 +167,7 @@ class OpenAIAdapter:
                 "model": req.model_id,
                 "instructions": req.system_prompt,
                 "input": req.user_prompt,
-                "max_output_tokens": req.max_output_tokens(),
+                "max_output_tokens": max(_MIN_OUTPUT_TOKENS, req.max_output_tokens()),
                 # Don't keep user briefs on OpenAI's side: the Responses API stores
                 # responses by default.
                 "store": False,
@@ -249,6 +252,11 @@ class OpenAIAdapter:
 
         if response.status_code >= 400:
             raise _map_http_error(response)
+        if not 200 <= response.status_code < 300:
+            # Redirects are not followed, so a 3xx proves nothing about the key.
+            raise ProviderError(
+                PROVIDER_BAD_RESPONSE, detail=f"unexpected status {response.status_code}"
+            )
         try:
             data = response.json()
         except ValueError:

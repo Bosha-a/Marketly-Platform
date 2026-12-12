@@ -20,7 +20,7 @@ Feature `006-ai-provider-integration` normalizes all Google Gemini and OpenAI fa
 - **OpenAI:** a 429 with `insufficient_quota` is `provider.quota_exceeded` (spent credit, no retry). Any other 429 is `provider.rate_limited`, retried after `Retry-After`.
 - **Gemini:** every 429 carries a `QuotaFailure` detail, per-minute limits included. The adapter looks at the violation's `quotaId`/`quotaMetric`:
   - `PerDay` or `PerMonth`: `provider.quota_exceeded`, no retry;
-  - `PerMinute` or `PerSecond`, or any `RetryInfo` delay: `provider.rate_limited`, retried after `retryDelay`.
+  - anything else, including `PerMinute` and a bare `QuotaFailure`: `provider.rate_limited`, retried after `retryDelay`.
 
 ## OpenAI Organization Verification
 

@@ -67,6 +67,7 @@ class CredentialStoreProtocol(Protocol):
         status: CredentialState,
         error_code: str | None,
         verified: bool,
+        checked_at: datetime,
     ) -> CredentialStatus | None: ...
 
     async def list(self, user_id: UUID) -> list[CredentialStatus]: ...
@@ -168,8 +169,18 @@ class CredentialsService:
         register_secret(stored.key.get_secret_value())
         return stored
 
-    async def mark_invalid(self, user_id: UUID, provider: Provider, revision: UUID) -> None:
-        """Mark the key revision a job used as invalid; a replaced key is left alone."""
+    async def mark_invalid(
+        self,
+        user_id: UUID,
+        provider: Provider,
+        revision: UUID,
+        checked_at: datetime | None = None,
+    ) -> None:
+        """Mark the key revision a job used as invalid; a replaced key is left alone.
+
+        Pass ``checked_at``, the time the job's provider call started, so a recheck that
+        started later keeps its result.
+        """
         await self._store.set_status(
             user_id,
             provider,
@@ -177,6 +188,7 @@ class CredentialsService:
             "invalid",
             PROVIDER_INVALID_CREDENTIALS,
             False,
+            checked_at if checked_at is not None else datetime.now(UTC),
         )
 
     async def _verify_and_record(
@@ -195,6 +207,9 @@ class CredentialsService:
             else PROVIDER_VERIFY_UNREACHABLE_RECHECK_MESSAGE
         )
         unreachable_details: dict[str, object] = {"key_saved": True} if on_save else {}
+        # Results are ordered by when their check started, so a slow older check can't
+        # overwrite a newer result for the same key revision.
+        checked_at = datetime.now(UTC)
 
         try:
             async with asyncio.timeout(self._settings.verify_timeout_s):
@@ -219,11 +234,17 @@ class CredentialsService:
             )
             if exc.code == PROVIDER_INVALID_CREDENTIALS:
                 return await self._record(
-                    user_id, provider, revision, hint, "invalid", PROVIDER_INVALID_CREDENTIALS
+                    user_id,
+                    provider,
+                    revision,
+                    hint,
+                    "invalid",
+                    PROVIDER_INVALID_CREDENTIALS,
+                    checked_at,
                 )
             if exc.code == PROVIDER_QUOTA_EXCEEDED:
                 return await self._record(
-                    user_id, provider, revision, hint, "valid", PROVIDER_QUOTA_EXCEEDED
+                    user_id, provider, revision, hint, "valid", PROVIDER_QUOTA_EXCEEDED, checked_at
                 )
 
             mapped_code = (
@@ -236,7 +257,7 @@ class CredentialsService:
                 details=unreachable_details,
             ) from exc
 
-        return await self._record(user_id, provider, revision, hint, "valid", None)
+        return await self._record(user_id, provider, revision, hint, "valid", None, checked_at)
 
     async def _record(
         self,
@@ -246,16 +267,17 @@ class CredentialsService:
         hint: str,
         status: CredentialState,
         error_code: str | None,
+        checked_at: datetime,
     ) -> CredentialStatus:
         """Write the result for the checked revision and describe that decision."""
         written = await self._store.set_status(
-            user_id, provider, revision, status, error_code, True
+            user_id, provider, revision, status, error_code, True, checked_at
         )
         if written is not None:
             return written
-        # The key was replaced or removed while it was being checked. Its result is not
-        # stored (the newer key keeps its own status); report the decision for the key
-        # this request checked, never a successor's state.
+        # The key was replaced or removed while it was being checked, or a later-started
+        # check already recorded its result. This result is not stored; report the
+        # decision for the key this request checked, never a successor's state.
         logger.info("credential_verification_superseded provider=%s", provider.value)
         return CredentialStatus(
             provider=provider,

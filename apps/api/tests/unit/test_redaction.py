@@ -163,8 +163,9 @@ async def test_verification_failed_with_key_detail_logs_only_code_and_redacts_de
             status: object,
             error_code: str | None,
             verified: bool,
+            checked_at: object,
         ) -> None:
-            _ = (user_id, provider, revision, status, error_code, verified)
+            _ = (user_id, provider, revision, status, error_code, verified, checked_at)
 
         async def list(self, user_id: UUID) -> list[CredentialStatus]:
             _ = user_id

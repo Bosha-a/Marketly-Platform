@@ -48,6 +48,7 @@ class _FakeStore:
         self.secrets: dict[tuple[UUID, Provider], str] = {}
         self.rows: dict[tuple[UUID, Provider], CredentialStatus] = {}
         self.revisions: dict[tuple[UUID, Provider], UUID] = {}
+        self.checked_at: dict[tuple[UUID, Provider], datetime] = {}
         self.save_redacted_in_ctx = False
 
     async def save(self, user_id: UUID, provider: Provider, key: SecretStr, key_hint: str) -> UUID:
@@ -65,6 +66,7 @@ class _FakeStore:
         )
         revision = uuid4()
         self.revisions[(user_id, provider)] = revision
+        self.checked_at.pop((user_id, provider), None)
         return revision
 
     async def read(self, user_id: UUID, provider: Provider) -> StoredKey | None:
@@ -94,10 +96,16 @@ class _FakeStore:
         status: Literal["unverified", "valid", "invalid"],
         error_code: str | None,
         verified: bool,
+        checked_at: datetime,
     ) -> CredentialStatus | None:
         row = self.rows.get((user_id, provider))
         if row is None or self.revisions.get((user_id, provider)) != revision:
             return None
+        # Mirrors private.set_credential_status: a later-started check wins.
+        previous = self.checked_at.get((user_id, provider))
+        if previous is not None and previous > checked_at:
+            return None
+        self.checked_at[(user_id, provider)] = checked_at
         self.rows[(user_id, provider)] = CredentialStatus(
             provider=row.provider,
             configured=True,
@@ -393,3 +401,35 @@ async def test_mark_invalid_for_a_replaced_revision_leaves_the_new_key_alone() -
 
     stored = next(i for i in await service.list_status(uid) if i.provider == Provider.OPENAI)
     assert stored.status == "valid"
+
+
+async def test_late_older_check_never_overwrites_a_newer_result_for_the_same_key() -> None:
+    """Two rechecks of one key revision: the one that started later keeps its result."""
+    uid = uuid4()
+    store = _FakeStore()
+    key = SecretStr("fake-" + "valid-" + "0" * 12)
+    await CredentialsService(_settings(), store=store, verifier=_RecordingVerifier()).save(
+        uid, Provider.OPENAI, key
+    )
+    slow_accepts = CredentialsService(
+        _settings(), store=store, verifier=_RecordingVerifier(delay_s=0.2)
+    )
+    fast_rejects = CredentialsService(
+        _settings(),
+        store=store,
+        verifier=_RecordingVerifier(error_code=PROVIDER_INVALID_CREDENTIALS),
+    )
+
+    async def reject_meanwhile() -> CredentialStatus:
+        await asyncio.sleep(0.05)
+        return await fast_rejects.verify(uid, Provider.OPENAI)
+
+    old_result, new_result = await asyncio.gather(
+        slow_accepts.verify(uid, Provider.OPENAI), reject_meanwhile()
+    )
+
+    # The slow check reports its own decision, but the newer rejection is what's stored.
+    assert old_result.status == "valid"
+    assert new_result.status == "invalid"
+    stored = next(i for i in await store.list(uid) if i.provider == Provider.OPENAI)
+    assert stored.status == "invalid"

@@ -1,7 +1,7 @@
 begin;
 \ir _support/helpers.psql
 
-select plan(22);
+select plan(25);
 
 select pg_temp.create_user('vault-a@example.test') as user_a \gset
 select pg_temp.create_user('vault-b@example.test') as user_b \gset
@@ -55,7 +55,7 @@ select throws_ok(
   '42501', null, 'authenticated cannot execute private.delete_provider_key'
 );
 select throws_ok(
-  format($q$select * from private.set_credential_status(%L::uuid, 'openai', %L::uuid, 'valid', null, true)$q$, :'user_a', :'revision_1'),
+  format($q$select * from private.set_credential_status(%L::uuid, 'openai', %L::uuid, 'valid', null, true, now())$q$, :'user_a', :'revision_1'),
   '42501', null, 'authenticated cannot execute private.set_credential_status'
 );
 select throws_ok(
@@ -91,7 +91,7 @@ select isnt(
 -- A result for the replaced revision must not touch the new key.
 select is(
   (select count(*)::int from private.set_credential_status(
-     :'user_a'::uuid, 'openai', :'revision_1'::uuid, 'valid', null, true)),
+     :'user_a'::uuid, 'openai', :'revision_1'::uuid, 'valid', null, true, now())),
   0,
   'set_credential_status for a stale revision updates nothing'
 );
@@ -105,15 +105,48 @@ select is(
 select is(
   (select status from private.set_credential_status(
      :'user_a'::uuid, 'openai', :'revision_2'::uuid, 'invalid',
-     'provider.invalid_credentials', true)),
+     'provider.invalid_credentials', true, now())),
   'invalid',
   'set_credential_status for the current revision returns the written row'
 );
+
+-- An older check of the same revision (it started an hour ago) finishing late must not
+-- overwrite the newer result just recorded.
+select is(
+  (select count(*)::int from private.set_credential_status(
+     :'user_a'::uuid, 'openai', :'revision_2'::uuid, 'valid', null, true,
+     now() - interval '1 hour')),
+  0,
+  'an older-started check cannot overwrite a newer result for the same revision'
+);
+
+select is(
+  (select status from private.read_provider_key(:'user_a'::uuid, 'openai')),
+  'invalid',
+  'the newer result survives the late older check'
+);
+
 
 select is(
   (select api_key from private.read_provider_key(:'user_a'::uuid, 'openai')),
   'sk-test-secret-0000000002',
   'read_provider_key returns the replaced secret value'
+);
+
+-- Replacing the key clears the check order, so the new key's checks are never compared
+-- with the old key's.
+select private.store_provider_key(
+  :'user_a'::uuid,
+  'openai',
+  'sk-test-secret-0000000003',
+  '…0003'
+) as revision_3 \gset
+
+select is(
+  (select verdict_checked_at from public.provider_credentials
+    where user_id = :'user_a'::uuid and provider = 'openai'),
+  null,
+  'replacing the key resets verdict_checked_at'
 );
 
 select throws_ok(
@@ -122,7 +155,7 @@ select throws_ok(
 );
 
 select throws_ok(
-  format($q$select * from private.set_credential_status(%L::uuid, 'openai', %L::uuid, 'bogus', null, true)$q$, :'user_a', :'revision_2'),
+  format($q$select * from private.set_credential_status(%L::uuid, 'openai', %L::uuid, 'bogus', null, true, now())$q$, :'user_a', :'revision_2'),
   '22023', null, 'invalid p_status raises 22023'
 );
 

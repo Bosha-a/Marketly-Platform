@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 import respx
@@ -65,6 +67,12 @@ async def test_gemini_per_minute_limit_is_rate_limited_not_quota() -> None:
     )
     assert err.code == "provider.rate_limited"
     assert err.retry_after == 12.0
+
+
+async def test_gemini_bare_quota_failure_stays_retryable() -> None:
+    # No recognizable window: treat it as a rate limit, not a spent quota.
+    err = await _gemini_429_code([{"@type": "type.googleapis.com/google.rpc.QuotaFailure"}])
+    assert err.code == "provider.rate_limited"
 
 
 async def test_gemini_per_day_limit_is_quota_exceeded() -> None:
@@ -158,3 +166,78 @@ def test_unsafe_model_ids_are_rejected(model_id: str) -> None:
 )
 def test_catalog_style_model_ids_are_accepted(model_id: str) -> None:
     assert _caption(model_id).model_id == model_id
+
+
+@pytest.mark.parametrize(
+    "finish_reason", ["IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION"]
+)
+async def test_gemini_image_refusal_is_content_blocked(finish_reason: str) -> None:
+    async with httpx.AsyncClient() as client, respx.mock() as mock:
+        mock.post(_GEMINI_CAP_URL).mock(
+            return_value=httpx.Response(
+                200, json={"candidates": [{"finishReason": finish_reason, "content": {}}]}
+            )
+        )
+        with pytest.raises(ProviderError) as exc_info:
+            await GeminiAdapter(client).generate_image(
+                _gemini_key(),
+                ImageRequest(model_id="gemini-test", prompt="p", aspect_ratio="1:1"),
+                timeout_s=5.0,
+            )
+    assert exc_info.value.code == "provider.content_blocked"
+
+
+async def test_gemini_image_with_no_image_is_still_bad_response() -> None:
+    async with httpx.AsyncClient() as client, respx.mock() as mock:
+        mock.post(_GEMINI_CAP_URL).mock(
+            return_value=httpx.Response(
+                200, json={"candidates": [{"finishReason": "STOP", "content": {"parts": []}}]}
+            )
+        )
+        with pytest.raises(ProviderError) as exc_info:
+            await GeminiAdapter(client).generate_image(
+                _gemini_key(),
+                ImageRequest(model_id="gemini-test", prompt="p", aspect_ratio="1:1"),
+                timeout_s=5.0,
+            )
+    assert exc_info.value.code == "provider.bad_response"
+
+
+@pytest.mark.parametrize(("chars", "expected"), [(1, 16), (30, 16), (300, 100)])
+async def test_openai_output_tokens_never_below_16(chars: int, expected: int) -> None:
+    async with httpx.AsyncClient() as client, respx.mock() as mock:
+        route = mock.post(_OPENAI_RESPONSES_URL).mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "output": [
+                        {"type": "message", "content": [{"type": "output_text", "text": "Hi"}]}
+                    ]
+                },
+            )
+        )
+        await OpenAIAdapter(client).generate_caption(
+            _openai_key(),
+            CaptionRequest(
+                model_id="gpt-test", system_prompt="s", user_prompt="u", max_output_chars=chars
+            ),
+            timeout_s=5.0,
+        )
+    assert json.loads(route.calls[0].request.content)["max_output_tokens"] == expected
+
+
+@pytest.mark.parametrize("provider_name", ["gemini", "openai"])
+async def test_redirect_on_key_check_is_not_success(provider_name: str) -> None:
+    # Redirects are never followed, so a 3xx must not count as an accepted key.
+    url = _GEMINI_MODELS_URL if provider_name == "gemini" else "https://api.openai.com/v1/models"
+    async with httpx.AsyncClient(follow_redirects=False) as client, respx.mock() as mock:
+        mock.get(url__startswith=url).mock(
+            return_value=httpx.Response(
+                302, headers={"Location": "https://elsewhere.example/"}, json={"data": []}
+            )
+        )
+        adapter = GeminiAdapter(client) if provider_name == "gemini" else OpenAIAdapter(client)
+        key = _gemini_key() if provider_name == "gemini" else _openai_key()
+        with pytest.raises(ProviderError) as exc_info:
+            await adapter.verify_credentials(key, timeout_s=5.0)
+    assert exc_info.value.code == "provider.bad_response"

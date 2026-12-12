@@ -43,7 +43,17 @@ _ASPECT_RATIO_MAP: dict[AspectRatio, str] = {
 
 _ALLOWED_IMAGE_MIMES: frozenset[str] = frozenset({"image/png", "image/jpeg", "image/webp"})
 _BLOCKED_FINISH_REASONS: frozenset[str] = frozenset(
-    {"SAFETY", "RECITATION", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"}
+    {
+        "SAFETY",
+        "RECITATION",
+        "PROHIBITED_CONTENT",
+        "BLOCKLIST",
+        "SPII",
+        # Image models report refusals with their own reasons.
+        "IMAGE_SAFETY",
+        "IMAGE_PROHIBITED_CONTENT",
+        "IMAGE_RECITATION",
+    }
 )
 
 
@@ -76,23 +86,15 @@ def _is_quota_exhausted(details: list[Any]) -> bool:
     """Tell a spent quota apart from a short-term rate limit on a Gemini 429.
 
     Gemini attaches ``QuotaFailure`` to every 429, per-minute limits included, so its
-    presence alone means nothing. A violation whose quota is per day or per month is a
-    spent quota the user must fix. Per-minute limits, or a ``RetryInfo`` delay, are a
-    temporary rate limit worth retrying.
+    presence alone means nothing. Only a violation whose quota is per day or per month is
+    a spent quota the user must fix. Anything else, including a bare ``QuotaFailure``,
+    is treated as a temporary rate limit and retried.
     """
-    quota_failure = False
-    has_retry_info = False
-    long_window = False
-    short_window = False
     for item in details:
         if not isinstance(item, dict):
             continue
-        item_type = str(item.get("@type", ""))
-        if "RetryInfo" in item_type:
-            has_retry_info = True
-        if "QuotaFailure" not in item_type:
+        if "QuotaFailure" not in str(item.get("@type", "")):
             continue
-        quota_failure = True
         violations = item.get("violations")
         if not isinstance(violations, list):
             continue
@@ -103,12 +105,8 @@ def _is_quota_exhausted(details: list[Any]) -> bool:
                 str(violation.get(field) or "") for field in ("quotaId", "quotaMetric")
             ).lower()
             if "perday" in ids or "permonth" in ids:
-                long_window = True
-            if "perminute" in ids or "persecond" in ids:
-                short_window = True
-    if long_window:
-        return True
-    return quota_failure and not has_retry_info and not short_window
+                return True
+    return False
 
 
 def _map_http_error(response: httpx.Response) -> ProviderError:
@@ -337,6 +335,11 @@ class GeminiAdapter:
 
         if response.status_code >= 400:
             raise _map_http_error(response)
+        if not 200 <= response.status_code < 300:
+            # Redirects are not followed, so a 3xx proves nothing about the key.
+            raise ProviderError(
+                PROVIDER_BAD_RESPONSE, detail=f"unexpected status {response.status_code}"
+            )
         try:
             data = response.json()
         except ValueError:

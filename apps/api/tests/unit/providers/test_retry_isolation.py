@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 import respx
@@ -59,3 +61,6 @@ async def test_only_requested_model_called(provider_name: str) -> None:
     assert target_route.call_count == 3
     for call in target_route.calls:
         assert str(call.request.url) == expected_url
+        if provider_name == "openai":
+            # OpenAI names the model in the body, so the URL alone proves nothing.
+            assert json.loads(call.request.content)["model"] == cap_req.model_id

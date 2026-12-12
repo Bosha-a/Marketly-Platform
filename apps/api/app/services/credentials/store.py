@@ -156,20 +156,26 @@ class CredentialStore:
         status: CredentialState,
         error_code: str | None,
         verified: bool,
+        checked_at: datetime,
     ) -> CredentialStatus | None:
-        """Record a result for ``revision`` only; ``None`` if it was replaced or removed."""
+        """Record a result for ``revision`` only.
+
+        Returns ``None`` when the revision was replaced or removed, or when a check that
+        started after ``checked_at`` has already recorded its result.
+        """
         pool = await get_pool(self._settings)
         async with pool.acquire() as conn, conn.transaction():
             await conn.execute("set local role service_role")
             row = await conn.fetchrow(
                 "select provider, key_hint, status, last_verified_at, last_error_code "
-                "from private.set_credential_status($1, $2, $3, $4, $5, $6)",
+                "from private.set_credential_status($1, $2, $3, $4, $5, $6, $7)",
                 user_id,
                 provider.value,
                 revision,
                 status,
                 error_code,
                 verified,
+                checked_at,
             )
         return None if row is None else _to_status(row)
 

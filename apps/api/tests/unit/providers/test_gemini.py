@@ -182,7 +182,12 @@ async def test_gemini_maps_quota_exceeded() -> None:
                     "error": {
                         "message": "Quota exceeded",
                         "details": [
-                            {"@type": "type.googleapis.com/google.rpc.QuotaFailure"},
+                            {
+                                "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                                "violations": [
+                                    {"quotaId": "GenerateRequestsPerDayPerProjectPerModel"}
+                                ],
+                            },
                         ],
                     }
                 },
