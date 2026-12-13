@@ -203,35 +203,3 @@ async def test_list_cursor_filter_quotes_reserved_characters() -> None:
     ts = "2026-12-13T08:00:00.123456Z"
     assert expr == f'created_at.lt."{ts}",and(created_at.eq."{ts}",id.lt."{kit_id}")'
     assert ("limit", 6) in builder.calls
-
-
-class _FakeBucket:
-    def __init__(self, files: list[str]) -> None:
-        self.files = list(files)
-        self.listed: list[str] = []
-        self.removed: list[list[str]] = []
-
-    async def list(self, path: str, options: dict[str, Any]) -> list[dict[str, Any]]:
-        self.listed.append(path)
-        page = self.files[: options["limit"]]
-        return [{"id": "x", "name": name} for name in page] + [{"id": None, "name": "subdir"}]
-
-    async def remove(self, paths: list[str]) -> None:
-        self.removed.append(paths)
-        names = {p.rsplit("/", 1)[1] for p in paths}
-        self.files = [f for f in self.files if f not in names]
-
-
-async def test_clear_kit_folder_removes_only_files_in_that_kit_folder() -> None:
-    from types import SimpleNamespace
-
-    bucket = _FakeBucket([f"{i}.png" for i in range(150)])
-    db = SimpleNamespace(storage=SimpleNamespace(from_=lambda name: bucket))
-    user_id, kit_id = uuid4(), uuid4()
-    await BrandKitRepo(db, user_id).clear_kit_folder(kit_id)  # type: ignore[arg-type]
-
-    folder = f"{user_id}/brand-kits/{kit_id}"
-    assert set(bucket.listed) == {folder}
-    assert bucket.files == []
-    assert all(p.startswith(folder + "/") for batch in bucket.removed for p in batch)
-    assert sum(len(batch) for batch in bucket.removed) == 150

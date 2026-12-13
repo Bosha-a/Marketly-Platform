@@ -1,21 +1,6 @@
 {
   "components": {
     "schemas": {
-      "Body_put_brand_kit_logo_api_v1_brand_kits__brand_kit_id__logos__logo_kind__put": {
-        "properties": {
-          "file": {
-            "contentMediaType": "application/octet-stream",
-            "format": "binary",
-            "title": "File",
-            "type": "string"
-          }
-        },
-        "required": [
-          "file"
-        ],
-        "title": "Body_put_brand_kit_logo_api_v1_brand_kits__brand_kit_id__logos__logo_kind__put",
-        "type": "object"
-      },
       "BrandKitCreate": {
         "description": "Payload to create a Brand Kit.",
         "properties": {
@@ -1771,16 +1756,6 @@
               }
             },
             "description": "Internal server error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "Not implemented"
           }
         },
         "security": [
@@ -1794,7 +1769,7 @@
         ]
       },
       "put": {
-        "description": "Upload or replace a Brand Kit logo asset.",
+        "description": "Upload or replace a Brand Kit logo asset.\n\nThe multipart body is read here, after authentication and the ownership check: a body\nparameter would make FastAPI parse (and spool) the upload before either runs.",
         "operationId": "put_brand_kit_logo_api_v1_brand_kits__brand_kit_id__logos__logo_kind__put",
         "parameters": [
           {
@@ -1820,7 +1795,19 @@
           "content": {
             "multipart/form-data": {
               "schema": {
-                "$ref": "#/components/schemas/Body_put_brand_kit_logo_api_v1_brand_kits__brand_kit_id__logos__logo_kind__put"
+                "properties": {
+                  "file": {
+                    "contentMediaType": "application/octet-stream",
+                    "format": "binary",
+                    "title": "File",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "title": "LogoUpload",
+                "type": "object"
               }
             }
           },
@@ -1906,16 +1893,6 @@
               }
             },
             "description": "Internal server error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "Not implemented"
           }
         },
         "security": [

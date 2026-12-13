@@ -19,6 +19,7 @@ from app.config import Settings, get_settings
 from app.errors import REQUEST_MALFORMED, build_error_response, install_error_handlers
 from app.logging import install_redaction
 from app.middleware.request_id import RequestIdMiddleware, UnhandledErrorMiddleware
+from app.middleware.upload_limit import LogoUploadLimitMiddleware
 from app.providers import close_http_client, get_registry, open_http_client
 from app.routers.brand_kits import router as brand_kits_router
 from app.routers.content import router as content_router
@@ -146,7 +147,9 @@ def create_app(
     install_error_handlers(app)
 
     # Starlette runs the last-added middleware outermost. Resulting order, outermost first:
-    # RequestIdMiddleware -> CORSMiddleware -> UnhandledErrorMiddleware -> routes.
+    # RequestIdMiddleware -> CORSMiddleware -> UnhandledErrorMiddleware ->
+    # LogoUploadLimitMiddleware -> routes.
+    app.add_middleware(LogoUploadLimitMiddleware)
     app.add_middleware(UnhandledErrorMiddleware)
     app.add_middleware(
         EnvelopeCORSMiddleware,

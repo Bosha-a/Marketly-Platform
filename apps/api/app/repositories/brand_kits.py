@@ -23,9 +23,6 @@ logger = logging.getLogger(__name__)
 _NAME_TAKEN_MESSAGE = "You already have a Brand Kit with this name."
 _LIMIT_REACHED_MESSAGE = "Brand Kit limit reached. You can have up to 20."
 _UNIQUE_NAME_INDEX = "brand_kits_user_lower_name_idx"
-BRAND_ASSETS_BUCKET = "brand-assets"
-_FOLDER_PAGE_SIZE = 100
-_MAX_FOLDER_SWEEPS = 20
 
 
 def _map_postgrest_error(exc: PostgrestAPIError) -> NoReturn:
@@ -122,24 +119,16 @@ class BrandKitRepo:
         rows = cast(list[dict[str, Any]], resp.data)
         return rows[0] if rows else None
 
-    async def clear_kit_folder(self, kit_id: UUID) -> None:
-        """Delete every object in ``{user_id}/brand-kits/{kit_id}/`` as the owner.
-
-        The folder, not the ``brand_assets`` rows, is the source of truth: the
-        ``brand_assets_path_in_kit_folder`` check keeps each asset's file directly in its own
-        kit's folder, so this never touches another kit's logo, and it also catches a file
-        whose row was never written or was already cascaded away. Safe to repeat; a Storage
-        failure propagates.
-        """
-        folder = f"{self._user_id}/brand-kits/{kit_id}"
-        bucket = self._db.storage.from_(BRAND_ASSETS_BUCKET)
-        for _ in range(_MAX_FOLDER_SWEEPS):
-            entries = await bucket.list(folder, {"limit": _FOLDER_PAGE_SIZE})
-            names = [str(e["name"]) for e in entries if e.get("id") and e.get("name")]
-            if not names:
-                return
-            await bucket.remove([f"{folder}/{name}" for name in names])
-        raise RuntimeError(f"brand kit folder {kit_id} still has objects after cleanup")
+    async def was_deleted(self, kit_id: UUID) -> bool:
+        """True if the caller owned a kit with this id that has since been deleted."""
+        resp = await (
+            self._db.table("brand_kit_tombstones")
+            .select("id")
+            .eq("id", str(kit_id))
+            .limit(1)
+            .execute()
+        )
+        return bool(resp.data)
 
     async def delete(self, kit_id: UUID) -> bool:
         """Delete a kit by ID and return True if a row was deleted."""

@@ -37,7 +37,7 @@ async def test_user_db_enforces_rls_without_service_filters_us2_ac1_au_r12(
     db_a = user_db_for(user_a.id, SecretStr(user_a.token), integration_settings)
     db_b = user_db_for(user_b.id, SecretStr(user_b.token), integration_settings)
 
-    uploaded_path = f"{user_a.id}/brand-kits/{uuid4()}/{uuid4()}.png"
+    uploaded_path = f"{user_a.id}/{uuid4()}/{uuid4()}.png"
 
     try:
         ins_a = await (
@@ -94,19 +94,19 @@ async def test_user_db_enforces_rls_without_service_filters_us2_ac1_au_r12(
         assert exc_info.value.code == "42501"
 
         # Storage upload under A's prefix succeeds; under B's prefix fails.
-        await db_a.storage.from_("brand-assets").upload(
+        await db_a.storage.from_("generated-images").upload(
             uploaded_path,
             _PNG_1X1,
             {"content-type": "image/png"},
         )
         with pytest.raises(StorageApiError):
-            await db_a.storage.from_("brand-assets").upload(
-                f"{user_b.id}/brand-kits/{uuid4()}/evil.png",
+            await db_a.storage.from_("generated-images").upload(
+                f"{user_b.id}/{uuid4()}/evil.png",
                 _PNG_1X1,
                 {"content-type": "image/png"},
             )
     finally:
         with contextlib.suppress(Exception):
-            await db_a.storage.from_("brand-assets").remove([uploaded_path])
+            await db_a.storage.from_("generated-images").remove([uploaded_path])
         await db_a.aclose()
         await db_b.aclose()

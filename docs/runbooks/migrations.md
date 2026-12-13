@@ -112,3 +112,38 @@ enforced for new rows). Repair the rows, then re-run it.
 At the 20-kit limit, an insert that collides with one of the user's existing kits (same id, or
 same name ignoring case) is let through the limit trigger, so a PostgREST merge-upsert of an
 existing kit still works; it updates the row or fails with `23505`, never adding a 21st kit.
+
+## Brand logo cutover (feature 009)
+
+`20261212003000_brand_assets_api_only_writes.sql` removes the signed-in user's write access to
+the `brand-assets` bucket. After it, only the API writes there, through the service role, and
+only files that passed the image sanitizer.
+
+1. **Apply both migrations first, then deploy the API.** `…003000` cuts browser writes and
+   `…003100_brand_asset_lifecycle.sql` adds the cleanup queue and kit tombstones the API relies
+   on. The order matters for provenance: if the API ran first, it would sign links while a
+   browser could still upload a raw file and attach it to a logo slot with a direct PostgREST
+   write. Migration-first is safe for the feature 008 API still running: the guard below proves
+   the bucket holds no user upload, and nothing else wrote there before 009, so its kit delete
+   has nothing to clear. `…003000` locks `storage.objects` against writers from the count to the
+   commit, so no upload can land between the check and the cutover. Once logos exist, don't roll
+   the API back below feature 009: the old kit delete can't remove service-role files.
+2. **The migration refuses to apply while user-uploaded files exist.** Before feature 009 a
+   signed-in user could upload to their own `brand-assets` prefix directly, bypassing the
+   sanitizer. Such files record an owner; service-role uploads don't. Find them:
+
+   ```sql
+   select name, owner, owner_id, created_at from storage.objects
+   where bucket_id = 'brand-assets' and (owner is not null or owner_id is not null);
+   ```
+
+   The logo API returned 501 until feature 009 and no screen uploaded logos, so these should be
+   test files. Delete them through the Storage API with the service role (not with SQL, which
+   leaves the stored bytes behind), along with any `brand_assets` rows that point at them, then
+   re-run the migration.
+3. **Logo files are removed through a queue.** When a logo row is replaced or deleted (also by a
+   kit delete), the database queues the file it named in `public.brand_asset_cleanup` in the
+   same transaction, and a queued path can never be attached to a row again. The API removes
+   queued files after each logo or kit request on that kit and sets `removed_at`. Entries that
+   stay pending (`removed_at is null`) mean Storage removal failed; the next request on that kit
+   retries them. Deleted kit ids are kept in `public.brand_kit_tombstones` and can't be reused.
