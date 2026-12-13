@@ -151,7 +151,9 @@ class ModelRegistry:
             entries.append(entry)
 
         if not fake:
-            missing = sorted(INITIAL_MODEL_IDS - seen_ids)
+            # An initial model that was later retired (moved to RETIRED_MODEL_IDS and its row
+            # removed) is no longer required; any other missing initial model is an error.
+            missing = sorted(INITIAL_MODEL_IDS - RETIRED_MODEL_IDS - seen_ids)
             if missing:
                 raise CatalogError(
                     f"Production catalog {path} is missing initial model IDs: {', '.join(missing)}"

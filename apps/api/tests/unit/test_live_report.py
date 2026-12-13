@@ -9,10 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from app.providers.catalog import ModelEntry
+from app.providers.catalog import ALLOWED_ASPECT_RATIOS, ModelEntry
 from app.schemas.credentials import Provider
 from app.schemas.models import ModelKind
 from tests.live.report import (
+    NEAREST_SUPPORTED_RATIOS,
     LiveModelReport,
     LiveReportCollector,
     build_live_report,
@@ -96,6 +97,17 @@ def test_ratio_ok_applies_two_percent_tolerance_and_nearest_191_rule() -> None:
     assert ratio_ok("1.91:1", 1.91, Provider.OPENAI) is True
     assert ratio_ok("1.91:1", 1536 / 1024, Provider.OPENAI) is True
     assert ratio_ok("1.91:1", 16 / 9, Provider.OPENAI) is False
+
+    # OpenAI has no 4:5 size: its adapter requests 1024x1536 (2:3), which feature 011 crops.
+    assert ratio_ok("4:5", 1024 / 1536, Provider.OPENAI) is True
+    # Gemini supports 4:5 natively, so 2:3 is a real failure there.
+    assert ratio_ok("4:5", 1024 / 1536, Provider.GEMINI) is False
+
+
+def test_nearest_ratios_cover_every_catalog_ratio_for_every_provider() -> None:
+    for provider in Provider:
+        for ratio in ALLOWED_ASPECT_RATIOS:
+            assert (provider, ratio) in NEAREST_SUPPORTED_RATIOS, (provider, ratio)
 
 
 def test_live_report_eligibility_and_skipped_never_pass() -> None:
@@ -212,3 +224,24 @@ def test_gate_fails_when_report_is_missing(tmp_path: Path) -> None:
 def test_summary_escapes_table_pipes() -> None:
     payload = {"models": [{"id": "m", "checks": {"verify": "fail:a|b"}}]}
     assert "fail:a\\|b" in render_summary(payload)
+
+
+def test_partial_run_is_never_eligible() -> None:
+    image = ModelEntry.model_validate(
+        {
+            "id": "img",
+            "provider": "openai",
+            "kind": "image",
+            "display_name": "img",
+            "aspect_ratios": ["1:1", "4:5"],
+        }
+    )
+    collector = LiveReportCollector([image])
+    # The session stopped after verify and one ratio: the 4:5 check never recorded a result.
+    collector.record("img", "verify", "pass")
+    collector.record("img", "image:1:1", "pass")
+    payload = collector.build_payload(commit="abc")
+    assert payload["models"][0]["eligible"] is False
+
+    collector.record("img", "image:4:5", "pass")
+    assert collector.build_payload(commit="abc")["models"][0]["eligible"] is True

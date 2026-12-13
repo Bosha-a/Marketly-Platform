@@ -4,7 +4,7 @@ This runbook covers operating the version-controlled AI model catalog (`apps/api
 
 ## 1. GitHub `provider-contract` Environment Setup
 
-1. Create a GitHub Environment named `provider-contract` (do **not** reuse `staging` or `production` secrets, and never use end-user keys).
+1. Create a GitHub Environment named `provider-contract` (do **not** reuse `staging` or `production` secrets, and never use end-user keys). Set its **deployment branch policy to `main` only**. Without it, anyone who can dispatch the workflow on an unreviewed branch would run that branch's code with the test keys. `scripts/ci/verify_repo_settings.py` checks this weekly.
 2. Store two dedicated project-owned test-account secrets in `provider-contract`:
    - `CONTRACT_GEMINI_KEY`
    - `CONTRACT_OPENAI_KEY`
@@ -39,8 +39,8 @@ A model may only be enabled after its capabilities are verified against official
 
 When a provider deprecates or retires a model:
 
-1. Remove the `[[models]]` table for that model ID from `apps/api/app/providers/models.toml` (or add a replacement entry first if applicable).
-2. Add the retired model ID to `RETIRED_MODEL_IDS` in `apps/api/app/providers/catalog.py` so unit tests prevent it from ever being re-added.
+1. In the **same pull request**, remove the `[[models]]` table for that model ID from `apps/api/app/providers/models.toml` and add the ID to `RETIRED_MODEL_IDS` in `apps/api/app/providers/catalog.py`. Doing only one of the two leaves a catalog the API refuses to load. This also applies to the four initial models: a retired ID is no longer required.
+2. To contain a problem before that PR merges, set `enabled = false` on the row and redeploy.
 3. Obtain `owner-signoff` and merge via pull request.
 
 ## 5. Release Gate Rule (`SC-001`)

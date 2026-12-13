@@ -14,6 +14,11 @@ import httpx
 REQUIRED_CHECKS = ("ci-ok", "ai-review", "owner-signoff")
 
 
+# Every environment holding secrets must only release them to deployments from `main`.
+# `provider-contract` holds project-owned provider test keys used by provider-contract.yml.
+VERIFIED_ENVIRONMENTS: tuple[str, ...] = ("staging", "production", "provider-contract")
+
+
 @dataclass
 class RepoSettingsSnapshot:
     """Collected GitHub repository settings state for verification."""
@@ -111,7 +116,7 @@ def verify_snapshot(snapshot: RepoSettingsSnapshot) -> list[str]:
     if "ANTHROPIC_API_KEY" not in snapshot.dependabot_secrets:
         errors.append("Secret ANTHROPIC_API_KEY is missing from Dependabot repository secrets.")
 
-    for env_name in ("staging", "production"):
+    for env_name in VERIFIED_ENVIRONMENTS:
         env_cfg = snapshot.environments.get(env_name)
         if env_cfg is None:
             errors.append(f"Missing GitHub Environment: {env_name}")
@@ -210,7 +215,7 @@ def fetch_snapshot(repo: str, token: str, api_url: str = "https://api.github.com
     )
 
     environments: dict[str, dict[str, Any]] = {}
-    for env_name in ("staging", "production"):
+    for env_name in VERIFIED_ENVIRONMENTS:
         env_data = get_json(
             f"/repos/{repo}/environments/{env_name}", f"environment {env_name}", absent_ok=True
         )

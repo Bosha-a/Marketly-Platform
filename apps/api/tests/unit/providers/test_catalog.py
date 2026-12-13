@@ -262,13 +262,32 @@ enabled = true
         ModelRegistry.load(_write_toml(tmp_path, "future_date.toml", future_verified), fake=True)
 
 
-def test_production_catalog_has_initial_models_disabled() -> None:
+@pytest.fixture
+def initial_launch_registry(tmp_path: Path) -> ModelRegistry:
+    """The FR-008 launch state: the 4 initial models, none enabled yet."""
+    return ModelRegistry.load(
+        _write_toml(tmp_path, "launch.toml", _initial_prod_toml()), fake=False
+    )
+
+
+def test_initial_launch_state_enables_nothing(initial_launch_registry: ModelRegistry) -> None:
+    # FR-008: every initial model starts disabled until its live test passes. Checked on a
+    # fixture, so enabling a verified model in models.toml doesn't break this test.
+    assert {e.id for e in initial_launch_registry.all()} == set(INITIAL_MODEL_IDS)
+    assert initial_launch_registry.enabled() == []
+    assert all(entry.enabled is False for entry in initial_launch_registry.all())
+
+
+def test_production_catalog_has_initial_models() -> None:
     clear_registry_cache()
     registry = get_registry(_make_settings(fake_providers=False))
     entries = {entry.id: entry for entry in registry.all()}
 
-    assert set(INITIAL_MODEL_IDS).issubset(entries.keys())
-    assert registry.enabled() == []
+    assert (INITIAL_MODEL_IDS - RETIRED_MODEL_IDS).issubset(entries.keys())
+    # Enabling is allowed, but only with evidence (FR-002); ModelEntry also enforces this.
+    for entry in registry.enabled():
+        assert entry.doc_url is not None and entry.doc_url.scheme == "https"
+        assert entry.verified_at is not None
 
     expected = {
         "gemini-3.5-flash-lite": (Provider.GEMINI, ModelKind.TEXT, []),
@@ -285,11 +304,12 @@ def test_production_catalog_has_initial_models_disabled() -> None:
         ),
     }
     for model_id, (provider, kind, ratios) in expected.items():
+        if model_id in RETIRED_MODEL_IDS:
+            continue
         entry = entries[model_id]
         assert entry.provider == provider
         assert entry.kind == kind
         assert list(entry.aspect_ratios) == list(ratios)
-        assert entry.enabled is False
         assert set(entry.aspect_ratios).issubset(ALLOWED_ASPECT_RATIOS)
 
 
@@ -313,6 +333,23 @@ enabled = false
     path = _write_toml(tmp_path, "incomplete.toml", incomplete)
     with pytest.raises(CatalogError, match="missing initial"):
         ModelRegistry.load(path, fake=False)
+
+
+def test_retired_initial_model_may_be_removed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Retirement runbook: remove the row and add the ID to RETIRED_MODEL_IDS. The catalog
+    # must still load; other missing initial models are still refused.
+    monkeypatch.setattr(
+        catalog_mod, "RETIRED_MODEL_IDS", RETIRED_MODEL_IDS | {"gpt-image-2.5-flare"}
+    )
+    without_flare = _initial_prod_toml().split('[[models]]\nid = "gpt-image-2.5-flare"')[0]
+    registry = ModelRegistry.load(_write_toml(tmp_path, "retired.toml", without_flare), fake=False)
+    assert registry.get("gpt-image-2.5-flare") is None
+
+    without_sol = without_flare.split('[[models]]\nid = "gpt-6.2-sol"')[0]
+    with pytest.raises(CatalogError, match="gpt-6.2-sol"):
+        ModelRegistry.load(_write_toml(tmp_path, "missing.toml", without_sol), fake=False)
 
 
 def test_fake_catalog_accepts_only_fake_prefix_ids(tmp_path: Path) -> None:

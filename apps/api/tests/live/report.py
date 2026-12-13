@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from app.providers.catalog import ModelEntry
+from app.providers.gemini import _ASPECT_RATIO_MAP as _GEMINI_RATIOS
+from app.providers.openai import _IMAGE_SIZE_MAP as _OPENAI_SIZES
 from app.schemas.credentials import Provider
 from app.schemas.models import ModelKind
 
@@ -29,10 +31,18 @@ _BASE_RATIOS: dict[str, float] = {
     "1.91:1": 1.91,
 }
 
-# Gemini generates 16:9 for 1.91:1; OpenAI generates 1536x1024 (3:2) for 1.91:1.
-_NEAREST_191_RATIOS: dict[Provider, float] = {
-    Provider.GEMINI: 16.0 / 9.0,
-    Provider.OPENAI: 1536.0 / 1024.0,
+
+def _ratio_of(spec: str, sep: str) -> float:
+    left, right = spec.split(sep)
+    return float(left) / float(right)
+
+
+# The ratio each adapter actually requests for a catalog ratio. Providers that can't produce
+# the exact ratio are asked for the nearest supported one, and feature 011 center-crops the
+# result (its FR-002). Derived from the adapters' own maps so the two can never drift apart.
+NEAREST_SUPPORTED_RATIOS: dict[tuple[Provider, str], float] = {
+    **{(Provider.GEMINI, k): _ratio_of(v, ":") for k, v in _GEMINI_RATIOS.items()},
+    **{(Provider.OPENAI, k): _ratio_of(v, "x") for k, v in _OPENAI_SIZES.items()},
 }
 
 _RATIO_TOLERANCE = 0.02
@@ -54,10 +64,17 @@ class LiveModelReport:
     kind: ModelKind
     checks: dict[str, str]
     enabled: bool = False
+    required_checks: tuple[str, ...] = ()
 
     def is_eligible(self) -> bool:
-        """Return True only when every recorded check passed (PRV-AC4)."""
-        return bool(self.checks) and all(status == "pass" for status in self.checks.values())
+        """Return True only when every required check ran and every recorded check passed.
+
+        A check that never recorded a result (for example, the session stopped mid-model)
+        makes the model ineligible, so the report never attests a partial run (PRV-AC4).
+        """
+        if not self.checks or any(name not in self.checks for name in self.required_checks):
+            return False
+        return all(status == "pass" for status in self.checks.values())
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize into the contracts/live-suite.md JSON shape."""
@@ -84,6 +101,13 @@ def build_live_report(
         "commit": commit,
         "models": [model.to_dict() for model in models],
     }
+
+
+def required_checks(entry: ModelEntry) -> tuple[str, ...]:
+    """Every check a catalog entry must pass to be eligible (contracts/live-suite.md)."""
+    if entry.kind == ModelKind.TEXT:
+        return ("verify", "caption")
+    return ("verify", *(f"image:{ratio}" for ratio in entry.aspect_ratios))
 
 
 def resolve_commit_sha() -> str:
@@ -124,6 +148,7 @@ class LiveReportCollector:
                 kind=entry.kind,
                 checks=self._checks.get(entry.id, {}),
                 enabled=entry.enabled,
+                required_checks=required_checks(entry),
             )
             for entry in self._entries.values()
         ]
@@ -287,12 +312,14 @@ def image_dimensions(data: bytes) -> tuple[int, int]:
 
 
 def ratio_ok(requested: str, actual: float, provider: Provider) -> bool:
-    """Return True when ``actual`` is within 2% of ``requested`` or provider nearest for 1.91:1."""
+    """Return True when ``actual`` is within 2% of ``requested`` or of the ratio the
+    provider's adapter actually requests for it (``NEAREST_SUPPORTED_RATIOS``)."""
     if requested not in _BASE_RATIOS or actual <= 0:
         return False
     targets = [_BASE_RATIOS[requested]]
-    if requested == "1.91:1" and provider in _NEAREST_191_RATIOS:
-        targets.append(_NEAREST_191_RATIOS[provider])
+    nearest = NEAREST_SUPPORTED_RATIOS.get((provider, requested))
+    if nearest is not None:
+        targets.append(nearest)
     return any(abs(actual - target) / target <= _RATIO_TOLERANCE for target in targets)
 
 

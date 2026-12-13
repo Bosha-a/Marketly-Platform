@@ -21,7 +21,7 @@ from app.providers.base import AspectRatio, CaptionRequest, ImageRequest, ImageR
 from app.providers.catalog import CATALOG_DIR, ModelEntry, ModelRegistry
 from app.schemas.credentials import Provider
 from app.schemas.models import ModelKind
-from tests.live.report import LiveReportCollector, image_dimensions, ratio_ok
+from tests.live.report import LiveReportCollector, image_dimensions, ratio_ok, required_checks
 
 pytestmark = [pytest.mark.live, pytest.mark.anyio]
 
@@ -43,12 +43,8 @@ def _live_settings() -> Settings:
 
 
 def _record_skipped(collector: LiveReportCollector, entry: ModelEntry) -> None:
-    collector.record(entry.id, "verify", "skipped")
-    if entry.kind == ModelKind.TEXT:
-        collector.record(entry.id, "caption", "skipped")
-    else:
-        for ratio in entry.aspect_ratios:
-            collector.record(entry.id, f"image:{ratio}", "skipped")
+    for check in required_checks(entry):
+        collector.record(entry.id, check, "skipped")
 
 
 def _make_image_call(

@@ -60,6 +60,12 @@ def _compliant_snapshot() -> RepoSettingsSnapshot:
                 "branch_policies": ["main"],
                 "reviewers": [{"type": "User", "id": 123}],
             },
+            "provider-contract": {
+                "name": "provider-contract",
+                "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True},
+                "branch_policies": ["main"],
+                "reviewers": [],
+            },
         },
     )
 
@@ -131,3 +137,13 @@ def test_unreadable_setting_is_reported_not_treated_as_missing() -> None:
     snapshot.api_errors.append("Dependabot secret names (HTTP 403 from /repos/o/r/dependabot/secrets)")
     errors = verify_snapshot(snapshot)
     assert any(e.startswith("Could not verify: Dependabot secret names (HTTP 403") for e in errors)
+
+
+def test_provider_contract_environment_must_exist_and_be_main_only() -> None:
+    snap_missing = _compliant_snapshot()
+    del snap_missing.environments["provider-contract"]
+    assert any("provider-contract" in err for err in verify_snapshot(snap_missing))
+
+    snap_branch = _compliant_snapshot()
+    snap_branch.environments["provider-contract"]["branch_policies"] = ["main", "feature/*"]
+    assert any("provider-contract" in err and "main" in err for err in verify_snapshot(snap_branch))
