@@ -78,7 +78,7 @@ select is((select count(*)::int from upd), 0, 'brand_kits: B update on A affects
 with del as (delete from public.brand_kits where id = :'kit_a'::uuid returning 1)
 select is((select count(*)::int from del), 0, 'brand_kits: B delete on A affects 0 rows');
 select throws_ok(
-  format($q$insert into public.brand_kits (user_id, name, colors, fonts) values (%L, 'Spoof', '[]'::jsonb, '{}'::jsonb)$q$, :'user_a'),
+  format($q$insert into public.brand_kits (user_id, name, colors, fonts) values (%L, 'Spoof', '[{"hex":"#111111","role":"primary"}]'::jsonb, '{"heading":{"family":"Inter","fallback":"sans-serif"},"body":{"family":"Inter","fallback":"sans-serif"}}'::jsonb)$q$, :'user_a'),
   '42501', null, 'brand_kits: B insert with user_id = A throws 42501'
 );
 

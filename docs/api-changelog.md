@@ -47,3 +47,4 @@ CI enforces that any pull request modifying `packages/api-client/openapi.json` a
 ## 2026-12-13
 
 - **changed**: `GET /api/v1/models` is now implemented — removes the `501` stub response, preserves the frozen `ModelsOut` response shape, adds `Cache-Control: private, max-age=300`, and declares `422` alongside `401` (with `model.unknown`, `model.disabled`, and `model.provider_mismatch` added to the shared error code catalog for selection validation).
+- **changed**: Brand Kit CRUD endpoints implemented (`GET /api/v1/brand-kits`, `POST /api/v1/brand-kits`, `GET /api/v1/brand-kits/{brand_kit_id}`, `PATCH /api/v1/brand-kits/{brand_kit_id}`, `DELETE /api/v1/brand-kits/{brand_kit_id}`) and their `501` stub responses removed (all declared `404` ownership responses remain; `brand_kit.not_found`, `brand_kit.limit_reached`, and `brand_kit.name_taken` added to the shared error code catalog).
