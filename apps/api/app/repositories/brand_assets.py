@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import UUID
 
@@ -12,6 +13,7 @@ from app.db.user_db import UserDb
 from app.schemas.brand_kits import LogoKind
 
 _UNIQUE_VIOLATION = "23505"
+_CLEANUP_BATCH = 100
 
 
 class BrandAssetRepo:
@@ -149,3 +151,52 @@ class BrandAssetRepo:
         )
         rows = cast(list[dict[str, Any]], resp.data)
         return str(rows[0]["storage_path"]) if rows else None
+
+    async def retire_unused_path(self, kit_id: UUID, storage_path: str) -> bool:
+        """Fence a file the API uploaded (the cleanup queue's insert trigger).
+
+        True: no row names it, and it is now queued, so no row can ever name it. False: a row
+        names it, i.e. a write naming it committed (the trigger drops the insert). Both are
+        final, because queueing and attaching a path take the same database lock.
+        """
+        try:
+            resp = await (
+                self._db.table("brand_asset_cleanup")
+                .insert(
+                    {
+                        "storage_path": storage_path,
+                        "user_id": str(self._user_id),
+                        "brand_kit_id": str(kit_id),
+                    }
+                )
+                .execute()
+            )
+        except PostgrestAPIError as exc:
+            if exc.code == _UNIQUE_VIOLATION:
+                return True  # already queued
+            raise
+        return bool(resp.data)
+
+    async def pending_cleanup(self, kit_id: UUID) -> list[str]:
+        """Storage paths of this kit that no row names any more and that still need removing."""
+        resp = await (
+            self._db.table("brand_asset_cleanup")
+            .select("storage_path")
+            .eq("brand_kit_id", str(kit_id))
+            .is_("removed_at", "null")
+            .order("queued_at")
+            .limit(_CLEANUP_BATCH)
+            .execute()
+        )
+        rows = cast(list[dict[str, Any]], resp.data)
+        return [str(row["storage_path"]) for row in rows]
+
+    async def finish_cleanup(self, storage_paths: Sequence[str]) -> None:
+        """Mark queued paths as removed from Storage."""
+        await (
+            self._db.table("brand_asset_cleanup")
+            .update({"removed_at": datetime.now(UTC).isoformat()})
+            .in_("storage_path", list(storage_paths))
+            .is_("removed_at", "null")
+            .execute()
+        )

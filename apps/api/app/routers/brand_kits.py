@@ -145,7 +145,9 @@ async def put_brand_kit_logo(
     """
     await service.require_kit(brand_kit_id)
     try:
-        async with request.form(max_files=1, max_fields=0) as form:
+        # One text field is allowed so that a ``file`` part sent as text reaches the type check
+        # below (422 on ``file``) instead of failing the parser's field limit (400).
+        async with request.form(max_files=1, max_fields=1) as form:
             upload = form.get("file")
             if not isinstance(upload, StarletteUploadFile):
                 raise ApiError(

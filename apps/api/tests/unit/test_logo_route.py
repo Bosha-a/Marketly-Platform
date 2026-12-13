@@ -81,6 +81,26 @@ def test_missing_file_part_is_422_on_the_file_field() -> None:
     assert service.put_calls == 0
 
 
+def test_file_part_sent_as_text_is_422_on_the_file_field() -> None:
+    service = _FakeService(owns=True)
+    resp = _client(service).put(
+        f"/api/v1/brand-kits/{uuid4()}/logos/primary", data={"file": "not a file"}
+    )
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "validation.failed"
+    assert resp.json()["error"]["details"]["fields"] == {"file": "Field required"}
+    assert service.put_calls == 0
+
+
+def test_two_files_are_still_refused() -> None:
+    resp = _client(_FakeService(owns=True)).put(
+        f"/api/v1/brand-kits/{uuid4()}/logos/primary",
+        files=[("file", ("a.png", b"x", "image/png")), ("file", ("b.png", b"y", "image/png"))],
+    )
+    assert resp.status_code == 400
+    assert resp.json()["error"]["code"] == "request.malformed"
+
+
 def test_no_body_is_422_on_the_file_field() -> None:
     resp = _client(_FakeService(owns=True)).put(f"/api/v1/brand-kits/{uuid4()}/logos/primary")
     assert resp.status_code == 422

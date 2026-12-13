@@ -427,3 +427,119 @@ async def test_browser_direct_upload_refused(
         assert len(remaining) == 1
     finally:
         await db_a.aclose()
+
+
+async def _queue(integration_settings: Settings, user: TestUser, kit_id: str) -> dict[str, bool]:
+    """The kit's cleanup queue as {path: removed?}, read with the user's own token (RLS)."""
+    db = user_db_for(user.id, SecretStr(user.token), integration_settings)
+    try:
+        resp = await (
+            db.table("brand_asset_cleanup")
+            .select("storage_path, removed_at")
+            .eq("brand_kit_id", kit_id)
+            .execute()
+        )
+        return {str(r["storage_path"]): r["removed_at"] is not None for r in resp.data}
+    finally:
+        await db.aclose()
+
+
+async def test_replace_queues_the_old_file_and_marks_it_removed(
+    integration_settings: Settings,
+    api: httpx.AsyncClient,
+    user_a: TestUser,
+) -> None:
+    kit_id = await _create_kit(api, user_a)
+    for name in ("v1.png", "v2.png"):
+        res = await api.put(
+            f"/api/v1/brand-kits/{kit_id}/logos/primary",
+            headers=_auth(user_a),
+            files={"file": (name, _make_png(), "image/png")},
+        )
+        assert res.status_code == 200
+
+    queue = await _queue(integration_settings, user_a, kit_id)
+    assert len(queue) == 1
+    assert list(queue.values()) == [True]
+    (old_path,) = queue
+
+    # A direct PostgREST write can't put the displaced file back on any slot.
+    db = user_db_for(user_a.id, SecretStr(user_a.token), integration_settings)
+    try:
+        with pytest.raises(Exception, match="retired"):
+            await (
+                db.table("brand_assets")
+                .update({"storage_path": old_path})
+                .eq("brand_kit_id", kit_id)
+                .eq("kind", "primary")
+                .execute()
+            )
+    finally:
+        await db.aclose()
+
+
+async def test_logo_delete_retry_finishes_cleanup_after_a_lost_response(
+    integration_settings: Settings,
+    api: httpx.AsyncClient,
+    user_a: TestUser,
+) -> None:
+    """The row delete committed but the request never reached Storage: the retry's 404 still
+    removes the file, because the database queued it with the delete."""
+    kit_id = await _create_kit(api, user_a)
+    put_res = await api.put(
+        f"/api/v1/brand-kits/{kit_id}/logos/primary",
+        headers=_auth(user_a),
+        files={"file": ("logo.png", _make_png(), "image/png")},
+    )
+    assert put_res.status_code == 200
+
+    repo_db = user_db_for(user_a.id, SecretStr(user_a.token), integration_settings)
+    try:
+        assert await BrandAssetRepo(repo_db, user_a.id).delete(UUID(kit_id), LogoKind.PRIMARY)
+    finally:
+        await repo_db.aclose()
+    assert len(await _list_kit_folder(integration_settings, user_a, kit_id)) == 1
+
+    retry = await api.delete(f"/api/v1/brand-kits/{kit_id}/logos/primary", headers=_auth(user_a))
+    assert retry.status_code == 404
+    assert retry.json()["error"]["code"] == "asset.not_found"
+    assert await _list_kit_folder(integration_settings, user_a, kit_id) == []
+    assert list((await _queue(integration_settings, user_a, kit_id)).values()) == [True]
+
+
+async def test_deleted_kit_id_is_tombstoned_and_cannot_be_reused(
+    integration_settings: Settings,
+    api: httpx.AsyncClient,
+    user_a: TestUser,
+) -> None:
+    kit_id = await _create_kit(api, user_a)
+    assert (
+        await api.delete(f"/api/v1/brand-kits/{kit_id}", headers=_auth(user_a))
+    ).status_code == 204
+
+    again = await api.delete(f"/api/v1/brand-kits/{kit_id}", headers=_auth(user_a))
+    assert again.status_code == 404
+    never = await api.delete(f"/api/v1/brand-kits/{uuid4()}", headers=_auth(user_a))
+    assert never.status_code == 404
+
+    db = user_db_for(user_a.id, SecretStr(user_a.token), integration_settings)
+    try:
+        with pytest.raises(Exception, match="cannot be reused"):
+            await (
+                db.table("brand_kits")
+                .insert(
+                    {
+                        "id": kit_id,
+                        "user_id": str(user_a.id),
+                        "name": f"Reborn {uuid4().hex[:6]}",
+                        "colors": [{"hex": "#112233", "role": "primary"}],
+                        "fonts": {
+                            "heading": {"family": "Inter", "fallback": "sans-serif"},
+                            "body": {"family": "Inter", "fallback": "sans-serif"},
+                        },
+                    }
+                )
+                .execute()
+            )
+    finally:
+        await db.aclose()

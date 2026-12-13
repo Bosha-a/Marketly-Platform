@@ -48,10 +48,17 @@ def _row(created: str, *, colors: Any = None) -> dict[str, Any]:
 
 
 class _FakeRepo:
-    def __init__(self, *, rows: list[dict[str, Any]] | None = None) -> None:
+    def __init__(
+        self, *, rows: list[dict[str, Any]] | None = None, tombstoned: bool = False
+    ) -> None:
         self.rows = rows or []
         self.calls: list[str] = []
         self.deleted = False
+        self.tombstoned = tombstoned
+
+    async def was_deleted(self, kit_id: UUID) -> bool:
+        self.calls.append("was_deleted")
+        return self.tombstoned or self.deleted
 
     async def list(self, limit: int, after: Any = None) -> list[dict[str, Any]]:
         return self.rows[: limit + 1]
@@ -122,22 +129,35 @@ async def test_storage_failure_after_the_row_still_reports_success(
     assert repo.deleted is True
 
 
-async def test_delete_of_missing_kit_sweeps_own_folder_then_404s(
+async def test_delete_of_a_kit_the_caller_deleted_sweeps_again_then_404s(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    repo = _FakeRepo(rows=[])
+    """A retry after a lost response or failed second sweep finishes the cleanup."""
+    repo = _FakeRepo(rows=[], tombstoned=True)
     _patch_clear_folder(monkeypatch, repo)
     with pytest.raises(ApiError) as exc_info:
         await _service(repo).delete(uuid4())
     assert exc_info.value.status == 404
     assert exc_info.value.code == "brand_kit.not_found"
-    assert repo.calls == ["get", "clear_folder"]
+    assert repo.calls == ["get", "was_deleted", "clear_folder"]
 
 
-async def test_missing_kit_is_still_404_when_storage_is_down(
+async def test_delete_of_an_id_that_never_existed_touches_no_storage(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """No tombstone, no evidence the caller ever owned the kit: nothing is swept."""
     repo = _FakeRepo(rows=[])
+    _patch_clear_folder(monkeypatch, repo)
+    with pytest.raises(ApiError) as exc_info:
+        await _service(repo).delete(uuid4())
+    assert exc_info.value.status == 404
+    assert repo.calls == ["get", "was_deleted"]
+
+
+async def test_deleted_kit_is_still_404_when_storage_is_down(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = _FakeRepo(rows=[], tombstoned=True)
     _patch_clear_folder(monkeypatch, repo, storage_error=True)
     with pytest.raises(ApiError) as exc_info:
         await _service(repo).delete(uuid4())

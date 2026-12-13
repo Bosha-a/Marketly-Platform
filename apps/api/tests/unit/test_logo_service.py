@@ -90,10 +90,17 @@ class _FakeAssetRepo:
         self.commit_then_fail = commit_then_fail
         self.fail_get_after_write = fail_get_after_write
         self.races = races
+        self.pending_fields: dict[str, Any] | None = None
         self.calls: list[str] = []
         self.events = events
         self.last_upsert: dict[str, Any] | None = None
         self._wrote = False
+        # The database's cleanup queue: path -> removed?
+        self.retired: dict[str, bool] = {}
+        self.in_flight_commit = False
+
+    def _retire(self, path: str) -> None:
+        self.retired.setdefault(path, False)
 
     def _log(self, name: str) -> None:
         self.calls.append(name)
@@ -108,8 +115,13 @@ class _FakeAssetRepo:
 
     def _write(self, fields: dict[str, Any]) -> None:
         self._wrote = True
+        self.pending_fields = {"brand_kit_id": str(fields["kit_id"]), "kind": fields["kind"].value}
+        if fields["storage_path"] in self.retired:
+            raise RuntimeError("path is retired")
         if self.fail_upsert:
             raise RuntimeError("db upsert failed")
+        if self.existing is not None and self.existing.get("storage_path"):
+            self._retire(str(self.existing["storage_path"]))
         row = {
             "id": str(uuid4()),
             "brand_kit_id": str(fields["kit_id"]),
@@ -136,7 +148,10 @@ class _FakeAssetRepo:
         self._log("asset.upsert")
         if self.races > 0:
             self.races -= 1
-            self.existing = {**(self.existing or {}), "storage_path": f"racer-{self.races}.png"}
+            assert self.existing is not None
+            folder = str(self.existing["storage_path"]).rsplit("/", 1)[0]
+            self._retire(str(self.existing["storage_path"]))  # the racer displaced it
+            self.existing = {**self.existing, "storage_path": f"{folder}/racer-{self.races}.png"}
             return False
         if self.existing is None or self.existing["storage_path"] != expected_path:
             return False
@@ -149,7 +164,29 @@ class _FakeAssetRepo:
             return None
         path = str(self.existing["storage_path"])
         self.existing = None
+        self._retire(path)
         return path
+
+    async def retire_unused_path(self, kit_id: UUID, path: str) -> bool:
+        self._log("asset.retire")
+        if self.in_flight_commit:
+            # The timed-out write finishes under the fence's lock before the fence decides.
+            self.in_flight_commit = False
+            assert self.pending_fields is not None
+            self.existing = {**self.pending_fields, "storage_path": path}
+        if self.existing is not None and self.existing.get("storage_path") == path:
+            return False
+        self._retire(path)
+        return True
+
+    async def pending_cleanup(self, kit_id: UUID) -> list[str]:
+        self._log("asset.pending")
+        return [path for path, removed in self.retired.items() if not removed]
+
+    async def finish_cleanup(self, paths: list[str]) -> None:
+        self._log("asset.finish")
+        for path in paths:
+            self.retired[path] = True
 
     async def list_for_kits(self, kit_ids: list[UUID]) -> list[dict[str, Any]]:
         self._log("asset.list_for_kits")
@@ -243,7 +280,9 @@ async def test_put_logo_write_order_and_thread_offload(monkeypatch: pytest.Monke
         "storage.upload",
         "asset.get",
         "asset.upsert",
+        "asset.pending",
         "storage.remove",
+        "asset.finish",
         "storage.sign",
     ]
     assert sanitize in run_sync_funcs
@@ -321,7 +360,9 @@ async def test_old_file_remove_failure_logs_and_succeeds(
         out = await service.put_logo(kit_id, LogoKind.PRIMARY, _upload(_png_bytes()))
 
     assert out.url == "https://signed.test/new.png"
-    assert any("old" in rec.message.lower() for rec in caplog.records)
+    assert any("still pending" in rec.message for rec in caplog.records)
+    # The displaced file stays queued, so the next request on this kit retries it.
+    assert asset_repo.retired == {f"{user_id}/brand-kits/{kit_id}/old.png": False}
 
 
 async def test_nothing_uploaded_if_sanitize_or_size_fails(
@@ -439,7 +480,12 @@ async def test_unknown_commit_state_keeps_new_file_and_fails(
 ) -> None:
     user_id, kit_id = uuid4(), uuid4()
     _uploaded, removed = _patch_storage(monkeypatch)
-    asset_repo = _FakeAssetRepo(existing=None, fail_upsert=True, fail_get_after_write=True)
+    asset_repo = _FakeAssetRepo(existing=None, fail_upsert=True)
+
+    async def _fence_unreachable(_kit_id: UUID, _path: str) -> bool:
+        raise TimeoutError("database unreachable")
+
+    asset_repo.retire_unused_path = _fence_unreachable  # type: ignore[method-assign]
 
     with pytest.raises(RuntimeError, match="db upsert failed"):
         await _service(_FakeKitRepo(_kit_row(kit_id, user_id)), asset_repo, user_id).put_logo(
@@ -462,9 +508,13 @@ async def test_concurrent_replace_removes_exactly_the_displaced_file(
         kit_id, LogoKind.PRIMARY, _upload(_png_bytes())
     )
 
-    assert removed == ["racer-0.png"]
+    # Both files that left the slot are removed (the one we first read was displaced by the
+    # racer, the racer's by us); the file the slot now names never is.
+    racer = f"{user_id}/brand-kits/{kit_id}/racer-0.png"
+    assert sorted(removed) == sorted([first, racer])
     assert asset_repo.existing is not None
     assert asset_repo.existing["storage_path"] == uploaded[0]
+    assert uploaded[0] not in removed
 
 
 async def test_delete_logo_removes_the_path_of_the_row_it_deleted(
@@ -479,7 +529,7 @@ async def test_delete_logo_removes_the_path_of_the_row_it_deleted(
         kit_id, LogoKind.PRIMARY
     )
 
-    assert asset_repo.calls == ["asset.delete"]
+    assert asset_repo.calls == ["asset.delete", "asset.pending", "asset.finish"]
     assert removed == [current]
 
 
@@ -560,3 +610,57 @@ async def test_kit_read_skips_only_the_logo_that_cannot_be_signed(
 
     assert [logo.kind for logo in kit.logos] == [LogoKind.PRIMARY]
     assert signed_paths == [[good, f"{user_id}/brand-kits/{kit_id}/missing.png"]]
+
+
+async def test_timed_out_write_that_commits_under_the_fence_keeps_its_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The write's response is lost and it is still running: the fence waits for it, sees the
+    row name the file, and the request succeeds without removing anything."""
+    user_id, kit_id = uuid4(), uuid4()
+    uploaded, removed = _patch_storage(monkeypatch)
+    asset_repo = _FakeAssetRepo(existing=None, fail_upsert=True)
+    asset_repo.in_flight_commit = True
+
+    out = await _service(_FakeKitRepo(_kit_row(kit_id, user_id)), asset_repo, user_id).put_logo(
+        kit_id, LogoKind.PRIMARY, _upload(_png_bytes())
+    )
+
+    assert removed == []
+    assert asset_repo.retired == {}
+    assert out.url.endswith(uploaded[0])
+
+
+async def test_failed_write_is_fenced_then_its_file_removed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user_id, kit_id = uuid4(), uuid4()
+    uploaded, removed = _patch_storage(monkeypatch)
+    asset_repo = _FakeAssetRepo(existing=None, fail_upsert=True)
+
+    with pytest.raises(RuntimeError, match="db upsert failed"):
+        await _service(_FakeKitRepo(_kit_row(kit_id, user_id)), asset_repo, user_id).put_logo(
+            kit_id, LogoKind.PRIMARY, _upload(_png_bytes())
+        )
+
+    assert asset_repo.retired == {uploaded[0]: True}
+    assert removed == uploaded
+
+
+async def test_logo_delete_retry_finishes_cleanup_left_by_a_lost_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user_id, kit_id = uuid4(), uuid4()
+    _uploaded, removed = _patch_storage(monkeypatch)
+    left_behind = f"{user_id}/brand-kits/{kit_id}/deleted-earlier.png"
+    asset_repo = _FakeAssetRepo(existing=None)
+    asset_repo.retired = {left_behind: False}
+
+    with pytest.raises(ApiError) as exc:
+        await _service(_FakeKitRepo(_kit_row(kit_id, user_id)), asset_repo, user_id).delete_logo(
+            kit_id, LogoKind.PRIMARY
+        )
+
+    assert exc.value.code == ASSET_NOT_FOUND
+    assert removed == [left_behind]
+    assert asset_repo.retired == {left_behind: True}

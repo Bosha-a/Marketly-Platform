@@ -203,11 +203,11 @@ class BrandKitService:
         """Delete a Brand Kit and its logo files, or raise 404 brand_kit.not_found.
 
         The kit's Storage folder is cleared before the row, so a Storage failure keeps the
-        kit and the request fails: a retry starts over (FR-006). It is cleared again after
-        the row is gone, to catch a logo uploaded in between; once the row is gone no new
-        ``brand_assets`` row can point at the folder. A DELETE that finds no kit also
-        clears the folder, so retrying a request whose second sweep failed completes it.
-        The folder is under the caller's own prefix, so this never reaches another user.
+        kit and the request fails: a retry starts over (FR-006). After the row is gone the
+        folder is cleared again (a logo uploaded in between) and the files its logo rows named
+        are marked removed. A DELETE that finds no kit repeats that cleanup only when the
+        database records that the caller deleted a kit with this id (a tombstone), so a retry
+        whose cleanup failed completes it, and an id that never existed touches nothing.
         """
         folder = f"{self._require_user_id()}/brand-kits/{kit_id}"
         settings = self._require_settings()
@@ -215,12 +215,15 @@ class BrandKitService:
         if existed:
             await signing.clear_folder(settings, BRAND_ASSETS_BUCKET, folder)
             existed = await self._repo.delete(kit_id)
+        if not existed and not await self._repo.was_deleted(kit_id):
+            raise not_found("brand_kit")
         try:
             await signing.clear_folder(settings, BRAND_ASSETS_BUCKET, folder)
         except Exception:
-            # Best effort: the outcome (204 or 404) is already decided, and the folder is the
-            # caller's own; a later DELETE of the same id sweeps it again.
+            # Best effort: the outcome (204 or 404) is already decided, and the tombstone lets
+            # a later DELETE of the same id sweep again.
             logger.warning("Logo folder for brand kit %s was not cleared", kit_id, exc_info=True)
+        await self._drain_logo_cleanup(kit_id)
         if not existed:
             raise not_found("brand_kit")
 
@@ -233,9 +236,10 @@ class BrandKitService:
         """Validate, sanitize, store, and sign a Brand Kit logo upload (R6).
 
         The new file is uploaded under a fresh name, then the slot's row is pointed at it with
-        a compare-and-swap, so the file removed afterwards is exactly the one this request
-        displaced, even when other PUTs or DELETEs for the same slot run at the same time.
-        A retried PUT is therefore safe: it displaces, and removes, the previous attempt's file.
+        a compare-and-swap. The database queues the file the row named before, in the same
+        transaction, and refuses to let a queued path be attached again, so the cleanup that
+        follows removes only files no row can name, whatever else runs at the same time. A
+        retried PUT is safe: it displaces, and queues, the previous attempt's file.
         """
         await self.require_kit(kit_id)
 
@@ -268,21 +272,16 @@ class BrandKitService:
             "height": sanitized.height,
             "byte_size": len(sanitized.data),
         }
-        displaced: str | None = None
         try:
-            displaced = await self._point_slot_at(asset_repo, fields)
+            await self._point_slot_at(asset_repo, fields)
         except Exception:
-            if not await self._slot_names(asset_repo, kit_id, kind, new_path):
+            if not await self._write_committed(asset_repo, kit_id, kind, new_path):
                 raise
-            # The write committed and only its response was lost. Carry on: the file it
-            # displaced is unknown and stays behind, under the kit folder that kit delete sweeps.
             logger.warning("Logo write for %s committed despite an error", new_path)
 
-        if displaced is not None and displaced != new_path:
-            try:
-                await signing.remove_objects(settings, BRAND_ASSETS_BUCKET, [displaced])
-            except Exception:
-                logger.warning("Failed to remove old logo file %s", displaced, exc_info=True)
+        # The file this write displaced was queued by the database in the same transaction;
+        # removing it here is an optimisation, and a failure leaves it queued for next time.
+        await self._drain_logo_cleanup(kit_id)
 
         url, expires_at = await signing.signed_url(
             settings,
@@ -299,58 +298,77 @@ class BrandKitService:
             expires_at=expires_at,
         )
 
-    async def _point_slot_at(
-        self, asset_repo: BrandAssetRepo, fields: dict[str, Any]
-    ) -> str | None:
-        """Make the slot name ``fields["storage_path"]``; return the path it displaced."""
+    async def _point_slot_at(self, asset_repo: BrandAssetRepo, fields: dict[str, Any]) -> None:
+        """Make the slot name ``fields["storage_path"]`` with insert or compare-and-swap."""
         for _ in range(_SLOT_WRITE_ATTEMPTS):
             current = await asset_repo.get(fields["kit_id"], fields["kind"])
             if current is None:
                 if await asset_repo.insert(**fields):
-                    return None
+                    return
                 continue  # another request filled the slot first; swap against its row
-            expected = str(current["storage_path"])
-            if await asset_repo.replace(expected_path=expected, **fields):
-                return expected
+            if await asset_repo.replace(expected_path=str(current["storage_path"]), **fields):
+                return
         raise RuntimeError("Logo slot kept changing; giving up")
 
-    async def _slot_names(
+    async def _write_committed(
         self, asset_repo: BrandAssetRepo, kit_id: UUID, kind: LogoKind, new_path: str
     ) -> bool:
-        """After a failed write: True if the slot names ``new_path`` anyway (the write
-        committed). Otherwise the new file is removed, unless the state can't be read, in
-        which case it is kept rather than risk deleting a file a committed row names."""
-        settings = self._require_settings()
+        """After a failed write: did it commit anyway?
+
+        A plain re-read can't answer that after a timeout: the write may still be running and
+        commit after the read. Instead the path is fenced in the database. Retiring it waits
+        for any in-flight write that names it, and once it is retired no write can name it, so
+        "retired" means the write never committed and the file is safe to remove, and "named
+        by a row" means it did. If the fence itself can't be reached, nothing is removed: the
+        file stays in the kit's folder and the request fails.
+        """
+        try:
+            retired = await asset_repo.retire_unused_path(kit_id, new_path)
+        except Exception:
+            logger.warning("Kept %s: could not confirm whether its write committed", new_path)
+            return False
+        if retired:
+            await self._drain_logo_cleanup(kit_id)
+            return False
         try:
             current = await asset_repo.get(kit_id, kind)
         except Exception:
-            logger.warning("Kept %s: could not confirm whether its row committed", new_path)
             return False
-        if current is not None and str(current["storage_path"]) == new_path:
-            return True
+        return current is not None and str(current["storage_path"]) == new_path
+
+    async def _drain_logo_cleanup(self, kit_id: UUID) -> None:
+        """Remove this kit's queued logo files from Storage and mark them done (best effort).
+
+        Queued paths can't be attached to any row again, so removing them never breaks a logo.
+        Anything that fails stays queued for the next logo or kit request on this kit.
+        """
+        if self._asset_repo is None:
+            return
         try:
-            await signing.remove_objects(settings, BRAND_ASSETS_BUCKET, [new_path])
+            paths = await self._asset_repo.pending_cleanup(kit_id)
+            if not paths:
+                return
+            removable = [path for path in paths if signing.is_valid_storage_path(path)]
+            if removable:
+                await signing.remove_objects(
+                    self._require_settings(), BRAND_ASSETS_BUCKET, removable
+                )
+            await self._asset_repo.finish_cleanup(paths)
         except Exception:
-            logger.warning("Failed to clean up logo %s after DB error", new_path, exc_info=True)
-        return False
+            logger.warning("Logo cleanup for brand kit %s is still pending", kit_id, exc_info=True)
 
     async def delete_logo(self, kit_id: UUID, kind: LogoKind) -> None:
-        """Delete a Brand Kit logo record and best-effort remove its object from Storage (R8).
+        """Delete a Brand Kit logo record and remove its file from Storage (R8).
 
-        The file removed is the one named by the row this call deleted, not by an earlier
-        read, so an overlapping PUT can't make it remove the wrong file.
+        The database queues the deleted row's file in the same transaction, so the cleanup is
+        bound to the row actually deleted. If the response is lost or the request stops before
+        the file is removed, a retry finds no row (404) but still finishes the queued cleanup.
         """
         await self.require_kit(kit_id)
-        asset_repo = self._require_asset_repo()
-        settings = self._require_settings()
-
-        deleted_path = await asset_repo.delete(kit_id, kind)
+        deleted_path = await self._require_asset_repo().delete(kit_id, kind)
+        await self._drain_logo_cleanup(kit_id)
         if deleted_path is None:
             raise ApiError(status=404, code=ASSET_NOT_FOUND, message="Logo not found.")
-        try:
-            await signing.remove_objects(settings, BRAND_ASSETS_BUCKET, [deleted_path])
-        except Exception:
-            logger.warning("Failed to remove deleted logo file %s", deleted_path, exc_info=True)
 
     async def snapshot_for_kit(self, kit_id: UUID) -> dict[str, Any]:
         """Load a kit and its stored asset paths into an immutable BrandKitSnapshot."""

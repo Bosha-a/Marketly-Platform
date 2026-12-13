@@ -119,6 +119,17 @@ class BrandKitRepo:
         rows = cast(list[dict[str, Any]], resp.data)
         return rows[0] if rows else None
 
+    async def was_deleted(self, kit_id: UUID) -> bool:
+        """True if the caller owned a kit with this id that has since been deleted."""
+        resp = await (
+            self._db.table("brand_kit_tombstones")
+            .select("id")
+            .eq("id", str(kit_id))
+            .limit(1)
+            .execute()
+        )
+        return bool(resp.data)
+
     async def delete(self, kit_id: UUID) -> bool:
         """Delete a kit by ID and return True if a row was deleted."""
         resp = await self._db.table("brand_kits").delete().eq("id", str(kit_id)).execute()

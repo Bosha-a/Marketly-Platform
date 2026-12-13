@@ -3,16 +3,24 @@
 -- both private buckets under their own prefix, while brand-assets writes are confined to the API's
 -- service-role gateway after kit ownership verification and image sanitization.
 --
--- Deploy order: release the API that writes through app.storage.signing BEFORE this migration.
--- That API works under both the old and the new policies; the previous API cleared kit folders
--- with the user's token, which this migration revokes, so running the migration first would
--- break its kit delete. Once applied, don't roll the API back below feature 009.
+-- Deploy order: apply this migration BEFORE releasing the feature 009 API. The guard below
+-- proves brand-assets holds no user-uploaded file, and before 009 nothing else wrote there, so
+-- the bucket is empty: the 008 API's kit delete (which clears kit folders with the user's token)
+-- has nothing to remove and keeps working until the new API replaces it. Running the API first
+-- would sign links while browsers could still upload raw files and attach them with a direct
+-- PostgREST write. Once logos exist, don't roll the API back below feature 009.
 --
 -- Provenance guard: after this migration only the service role writes brand-assets, and it only
 -- writes sanitized files, so every logo the API signs passed the sanitizer. That holds only if
 -- no file uploaded with a user token is already there. Uploads made with a user token record an
 -- owner; the API's service-role uploads don't. Refuse to apply while any user-owned object
 -- exists; docs/runbooks/migrations.md, "Brand logo cutover", explains how to review them.
+--
+-- The migration runs in one transaction. The lock below stops new uploads from committing
+-- between the count and the policy change, and waits for uploads already in progress, so the
+-- count and the cutover see the same bucket. It is held until the transaction commits.
+
+lock table storage.objects in share row exclusive mode;
 
 do $$
 declare

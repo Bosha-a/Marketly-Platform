@@ -143,3 +143,38 @@ async def test_get_and_delete_asset() -> None:
     assert await repo.delete(kit_id, LogoKind.ICON) == "deleted.png"
     empty_repo = BrandAssetRepo(_FakeUserDb(_FakeAssetBuilder(response_data=[])), uid)  # type: ignore[arg-type]
     assert await empty_repo.delete(kit_id, LogoKind.ICON) is None
+
+
+class _FakeTableDb:
+    def __init__(self, builder: _FakeAssetBuilder) -> None:
+        self.builder = builder
+        self.tables: list[str] = []
+
+    def table(self, name: str) -> _FakeAssetBuilder:
+        self.tables.append(name)
+        return self.builder
+
+
+async def test_fence_reports_queued_committed_and_already_queued() -> None:
+    from postgrest.exceptions import APIError
+
+    uid, kit_id = uuid4(), uuid4()
+    path = f"{uid}/brand-kits/{kit_id}/a.png"
+
+    queued = _FakeAssetBuilder(response_data=[{"storage_path": path}])
+    db = _FakeTableDb(queued)
+    assert await BrandAssetRepo(db, uid).retire_unused_path(kit_id, path) is True  # type: ignore[arg-type]
+    assert db.tables == ["brand_asset_cleanup"]
+    assert dict(queued.calls)["insert"] == {
+        "storage_path": path,
+        "user_id": str(uid),
+        "brand_kit_id": str(kit_id),
+    }
+
+    # The queue's trigger drops the insert when a row names the path: the write committed.
+    named = _FakeTableDb(_FakeAssetBuilder(response_data=[]))
+    assert await BrandAssetRepo(named, uid).retire_unused_path(kit_id, path) is False  # type: ignore[arg-type]
+
+    dup = APIError({"code": "23505", "message": "duplicate key"})
+    again = _FakeTableDb(_FakeAssetBuilder(error=dup))
+    assert await BrandAssetRepo(again, uid).retire_unused_path(kit_id, path) is True  # type: ignore[arg-type]
