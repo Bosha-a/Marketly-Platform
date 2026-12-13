@@ -8,6 +8,7 @@ import httpx
 
 from app.config import Settings, get_settings
 from app.providers.base import ProviderAdapter
+from app.providers.catalog import CatalogError, ModelEntry, ModelRegistry, Selection, get_registry
 from app.providers.errors import (
     ProviderError,
     ProviderErrorCode,
@@ -71,14 +72,19 @@ def get_adapter(provider: Provider, *, settings: Settings | None = None) -> Prov
 
 
 __all__ = [
+    "CatalogError",
+    "ModelEntry",
+    "ModelRegistry",
     "ProviderAdapter",
     "ProviderError",
     "ProviderErrorCode",
+    "Selection",
     "call_with_retry",
     "close_http_client",
     "error_body",
     "get_adapter",
     "get_http_client",
+    "get_registry",
     "open_http_client",
     "to_api_error",
 ]

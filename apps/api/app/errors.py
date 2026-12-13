@@ -43,6 +43,9 @@ PROVIDER_TIMEOUT: Final = "provider.timeout"
 PROVIDER_UNAVAILABLE: Final = "provider.unavailable"
 PROVIDER_RATE_LIMITED: Final = "provider.rate_limited"
 PROVIDER_BAD_RESPONSE: Final = "provider.bad_response"
+MODEL_UNKNOWN: Final = "model.unknown"
+MODEL_DISABLED: Final = "model.disabled"
+MODEL_PROVIDER_MISMATCH: Final = "model.provider_mismatch"
 INTERNAL_ERROR = "internal.error"
 NOT_IMPLEMENTED = "not_implemented"
 
@@ -72,6 +75,9 @@ ERROR_CODE_CATALOG: tuple[str, ...] = (
     PROVIDER_UNAVAILABLE,
     PROVIDER_RATE_LIMITED,
     PROVIDER_BAD_RESPONSE,
+    MODEL_UNKNOWN,
+    MODEL_DISABLED,
+    MODEL_PROVIDER_MISMATCH,
     INTERNAL_ERROR,
     NOT_IMPLEMENTED,
 )

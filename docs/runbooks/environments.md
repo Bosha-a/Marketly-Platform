@@ -54,14 +54,20 @@ Marketly El Posts maintains three isolated environments (`development`, `staging
 - `VERCEL_TOKEN`
 - `SENTRY_DSN`
 
+### `provider-contract` GitHub Environment Secrets (nightly & release contract suite)
+
+- `CONTRACT_GEMINI_KEY` (project-owned Gemini test account key used only by `.github/workflows/provider-contract.yml`)
+- `CONTRACT_OPENAI_KEY` (project-owned OpenAI test account key used only by `.github/workflows/provider-contract.yml`)
+
 ## Setup Procedure
 
 ### 1. GitHub Environments
 
 1. Create `staging` Environment with deployment branch policy restricted to `main`.
 2. Create `production` Environment with deployment branch policy restricted to `main` and the repository owner added as a **required reviewer**.
-3. Store environment-scoped secrets in their respective GitHub Environments (never as repository-level secrets).
-4. Store `ANTHROPIC_API_KEY` in both **Actions secrets** and **Dependabot secrets**.
+3. Create `provider-contract` Environment for `.github/workflows/provider-contract.yml` (nightly `03:00 UTC`, `workflow_dispatch`, and `workflow_call`) with `CONTRACT_GEMINI_KEY` and `CONTRACT_OPENAI_KEY`.
+4. Store environment-scoped secrets in their respective GitHub Environments (never as repository-level secrets).
+5. Store `ANTHROPIC_API_KEY` in both **Actions secrets** and **Dependabot secrets**.
 
 ### 2. Supabase Projects (`staging` & `production`)
 

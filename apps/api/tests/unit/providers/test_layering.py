@@ -27,8 +27,13 @@ _ALLOWED_PUBLIC_EXPORTS = {
     "to_api_error",
     "call_with_retry",
     "get_adapter",
+    "CatalogError",
+    "ModelEntry",
+    "ModelRegistry",
+    "Selection",
+    "get_registry",
 }
-_LIFESPAN_EXPORTS = {"open_http_client", "close_http_client"}
+_LIFESPAN_EXPORTS = {"open_http_client", "close_http_client", "get_registry"}
 
 
 def scan_provider_layering(source: str, rel_path: str) -> list[str]:

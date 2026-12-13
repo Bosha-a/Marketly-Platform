@@ -17,6 +17,9 @@ from app.errors import (
     CREDENTIALS_MISSING,
     CREDENTIALS_NOT_FOUND,
     ERROR_CODE_CATALOG,
+    MODEL_DISABLED,
+    MODEL_PROVIDER_MISMATCH,
+    MODEL_UNKNOWN,
     NOT_IMPLEMENTED,
     PROVIDER_VERIFY_UNREACHABLE_SAVE_MESSAGE,
     ApiError,
@@ -183,6 +186,15 @@ def test_error_code_catalog_constants_match_schema_pattern() -> None:
         PROVIDER_VERIFY_UNREACHABLE_SAVE_MESSAGE
         == "Your key was saved, but we couldn't reach the provider. Try again."
     )
+    for expected_model_code in (
+        MODEL_UNKNOWN,
+        MODEL_DISABLED,
+        MODEL_PROVIDER_MISMATCH,
+    ):
+        assert expected_model_code in ERROR_CODE_CATALOG
+    assert MODEL_UNKNOWN == "model.unknown"
+    assert MODEL_DISABLED == "model.disabled"
+    assert MODEL_PROVIDER_MISMATCH == "model.provider_mismatch"
     for code in ERROR_CODE_CATALOG:
         body = ErrorBody(code=code, message="Example error.", request_id=rid)
         assert body.code == code

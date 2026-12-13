@@ -43,3 +43,7 @@ CI enforces that any pull request modifying `packages/api-client/openapi.json` a
 - **added**: `HTTPBearer` security scheme is now declared on the 21 protected `/api/v1` operations (only `GET /api/v1/health` and `GET /api/v1/health/ready` remain public).
 - **changed**: `GET /api/v1/me` is now implemented (returns `MeOut` from verified JWT claims) and its `501` stub response is removed.
 - **changed**: credentials operations implemented (`GET /api/v1/credentials`, `PUT /api/v1/credentials/{provider}`, `POST /api/v1/credentials/{provider}/verify`, `DELETE /api/v1/credentials/{provider}`) and their `501` stub responses removed (all declared `404` ownership responses remain).
+
+## 2026-12-13
+
+- **changed**: `GET /api/v1/models` is now implemented — removes the `501` stub response, preserves the frozen `ModelsOut` response shape, adds `Cache-Control: private, max-age=300`, and declares `422` alongside `401` (with `model.unknown`, `model.disabled`, and `model.provider_mismatch` added to the shared error code catalog for selection validation).

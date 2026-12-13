@@ -1,17 +1,25 @@
-"""Model catalog endpoints (stub)."""
+"""Model catalog endpoints."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from typing import Annotated
 
-from app.errors import NOT_IMPLEMENTED, ApiError
+from fastapi import APIRouter, Depends, Response
+
+from app.auth.deps import CurrentUser, get_current_user
 from app.schemas.common import error_responses
 from app.schemas.models import ModelsOut
+from app.services.models import ModelRegistry, get_model_registry, list_enabled_models
 
 router = APIRouter(prefix="/api/v1/models", tags=["models"])
 
 
-@router.get("", response_model=ModelsOut, responses=error_responses(401, 501))
-def list_models() -> ModelsOut:
+@router.get("", response_model=ModelsOut, responses=error_responses(401, 422))
+def list_models(
+    response: Response,
+    _user: Annotated[CurrentUser, Depends(get_current_user)],
+    registry: Annotated[ModelRegistry, Depends(get_model_registry)],
+) -> ModelsOut:
     """Return enabled AI models grouped by provider and kind."""
-    raise ApiError(501, NOT_IMPLEMENTED, "Not implemented yet.")
+    response.headers["Cache-Control"] = "private, max-age=300"
+    return list_enabled_models(registry)

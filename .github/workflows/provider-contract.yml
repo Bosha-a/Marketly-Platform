@@ -1,0 +1,63 @@
+name: Provider Contract Suite
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# Never run two suites at once (shared test-account quota); never cancel a running one,
+# because a release pipeline may be waiting on it through workflow_call.
+concurrency:
+  group: provider-contract
+  cancel-in-progress: false
+
+jobs:
+  provider-contract:
+    runs-on: ubuntu-latest
+    environment: provider-contract
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Sync API dependencies
+        run: uv sync --frozen --directory apps/api
+
+      - name: Run live provider contract suite
+        env:
+          CONTRACT_GEMINI_KEY: ${{ secrets.CONTRACT_GEMINI_KEY }}
+          CONTRACT_OPENAI_KEY: ${{ secrets.CONTRACT_OPENAI_KEY }}
+        run: |
+          uv run --directory apps/api pytest -m live tests/live/test_provider_contract.py --live-report live-report.json
+
+      - name: Write job summary
+        if: always()
+        run: uv run --directory apps/api python -m tests.live.report live-report.json --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload live-report artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: live-report
+          path: apps/api/live-report.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      # Disabled (candidate) models may fail without blocking. Every ENABLED model must be
+      # eligible: a failure, a skip (missing secret) or a missing report fails the job, so
+      # the release pipeline calling this workflow cannot pass on an unverified model.
+      - name: Gate on enabled models
+        if: always()
+        run: uv run --directory apps/api python -m tests.live.report live-report.json --gate
