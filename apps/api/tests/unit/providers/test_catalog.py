@@ -265,15 +265,18 @@ enabled = true
 @pytest.fixture
 def initial_launch_registry(tmp_path: Path) -> ModelRegistry:
     """The FR-008 launch state: the 4 initial models, none enabled yet."""
-    return ModelRegistry.load(
-        _write_toml(tmp_path, "launch.toml", _initial_prod_toml()), fake=False
-    )
+    # Leave out initial models retired since launch, so an owner-approved retirement
+    # (adding the ID to RETIRED_MODEL_IDS) can't break this historical check.
+    blocks = _initial_prod_toml().split("[[models]]")[1:]
+    active = [b for b in blocks if not any(f'id = "{rid}"' in b for rid in RETIRED_MODEL_IDS)]
+    toml = "".join(f"[[models]]{block}" for block in active)
+    return ModelRegistry.load(_write_toml(tmp_path, "launch.toml", toml), fake=False)
 
 
 def test_initial_launch_state_enables_nothing(initial_launch_registry: ModelRegistry) -> None:
     # FR-008: every initial model starts disabled until its live test passes. Checked on a
     # fixture, so enabling a verified model in models.toml doesn't break this test.
-    assert {e.id for e in initial_launch_registry.all()} == set(INITIAL_MODEL_IDS)
+    assert {e.id for e in initial_launch_registry.all()} == INITIAL_MODEL_IDS - RETIRED_MODEL_IDS
     assert initial_launch_registry.enabled() == []
     assert all(entry.enabled is False for entry in initial_launch_registry.all())
 

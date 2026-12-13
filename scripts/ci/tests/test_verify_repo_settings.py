@@ -2,7 +2,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from verify_repo_settings import RepoSettingsSnapshot, verify_snapshot
+import httpx
+import pytest
+
+import verify_repo_settings
+from verify_repo_settings import RepoSettingsSnapshot, fetch_snapshot, verify_snapshot
 
 
 def _compliant_snapshot() -> RepoSettingsSnapshot:
@@ -51,19 +55,19 @@ def _compliant_snapshot() -> RepoSettingsSnapshot:
             "staging": {
                 "name": "staging",
                 "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True},
-                "branch_policies": ["main"],
+                "branch_policies": [{"name": "main", "type": "branch"}],
                 "reviewers": [],
             },
             "production": {
                 "name": "production",
                 "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True},
-                "branch_policies": ["main"],
+                "branch_policies": [{"name": "main", "type": "branch"}],
                 "reviewers": [{"type": "User", "id": 123}],
             },
             "provider-contract": {
                 "name": "provider-contract",
                 "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True},
-                "branch_policies": ["main"],
+                "branch_policies": [{"name": "main", "type": "branch"}],
                 "reviewers": [],
             },
         },
@@ -128,7 +132,10 @@ def test_missing_staging_environment_or_non_main_branch_fails() -> None:
     assert any("staging" in err for err in verify_snapshot(snap_missing))
 
     snap_branch = _compliant_snapshot()
-    snap_branch.environments["staging"]["branch_policies"] = ["main", "develop"]
+    snap_branch.environments["staging"]["branch_policies"] = [
+        {"name": "main", "type": "branch"},
+        {"name": "develop", "type": "branch"},
+    ]
     assert any("staging" in err and "main" in err for err in verify_snapshot(snap_branch))
 
 
@@ -145,5 +152,35 @@ def test_provider_contract_environment_must_exist_and_be_main_only() -> None:
     assert any("provider-contract" in err for err in verify_snapshot(snap_missing))
 
     snap_branch = _compliant_snapshot()
-    snap_branch.environments["provider-contract"]["branch_policies"] = ["main", "feature/*"]
+    snap_branch.environments["provider-contract"]["branch_policies"] = [
+        {"name": "main", "type": "branch"},
+        {"name": "feature/*", "type": "branch"},
+    ]
     assert any("provider-contract" in err and "main" in err for err in verify_snapshot(snap_branch))
+
+
+def test_tag_policy_named_main_is_not_a_branch_restriction() -> None:
+    for env_name in ("staging", "production", "provider-contract"):
+        snap = _compliant_snapshot()
+        snap.environments[env_name]["branch_policies"] = [{"name": "main", "type": "tag"}]
+        assert any(env_name in err and "main" in err for err in verify_snapshot(snap)), env_name
+
+
+def test_fetch_snapshot_keeps_policy_type(monkeypatch: pytest.MonkeyPatch) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/deployment-branch-policies"):
+            return httpx.Response(200, json={"branch_policies": [{"name": "main", "type": "tag"}]})
+        if "/environments/" in path:
+            return httpx.Response(200, json={"name": path.rsplit("/", 1)[-1]})
+        return httpx.Response(404)
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        verify_repo_settings.httpx,
+        "Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    snap = fetch_snapshot("o/r", "token")
+    assert snap.environments["provider-contract"]["branch_policies"] == [{"name": "main", "type": "tag"}]
+    assert any("provider-contract" in err for err in verify_snapshot(snap))

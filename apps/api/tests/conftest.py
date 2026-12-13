@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 
@@ -15,9 +17,29 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     )
 
 
+# A marker name token in a `-m` expression, using pytest's identifier characters.
+_LIVE_TOKEN = re.compile(r"(?<![\w:+\-.\[\]\\/])live(?![\w:+\-.\[\]\\/])")
+
+
 def _live_selected(config: pytest.Config) -> bool:
-    markexpr = str(config.getoption("markexpr", "") or "")
-    return "live" in markexpr and "not live" not in markexpr
+    """True only when ``-m`` names the ``live`` marker AND, evaluated as pytest does,
+    selects a live-only test.
+
+    Naming the marker is required so that ordinary filters such as ``-m "not integration"``
+    (which pytest also matches against live tests) never opt into billable calls.
+    ``live``, ``live and not integration`` and ``live or not live`` opt in; ``not live``,
+    ``integration`` and no ``-m`` don't. An expression that can't be evaluated never opts in.
+    """
+    markexpr = str(config.getoption("markexpr", "") or "").strip()
+    if not markexpr or not _LIVE_TOKEN.search(markexpr):
+        return False
+    try:
+        # Private, but it's the parser pytest itself uses for `-m` (pytest is pinned).
+        from _pytest.mark.expression import Expression
+
+        return bool(Expression.compile(markexpr).evaluate(lambda name, /, **_kw: name == "live"))
+    except Exception:  # noqa: BLE001 - unknown syntax or API change: stay safe and skip
+        return False
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

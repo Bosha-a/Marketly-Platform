@@ -32,7 +32,17 @@ def _run(markexpr: str) -> tuple[_Item, _Item]:
 
 
 @pytest.mark.parametrize(
-    "markexpr", ["", "not integration", "not live", "not live and not integration"]
+    "markexpr",
+    [
+        "",
+        "not integration",
+        "not live",
+        "not live and not integration",
+        "integration",
+        "live and",
+        "alive",
+        "not-live-ish",
+    ],
 )
 def test_live_tests_are_skipped_unless_selected(markexpr: str) -> None:
     live, plain = _run(markexpr)
@@ -40,7 +50,9 @@ def test_live_tests_are_skipped_unless_selected(markexpr: str) -> None:
     assert plain.added == []
 
 
-@pytest.mark.parametrize("markexpr", ["live", "live and not integration"])
+@pytest.mark.parametrize(
+    "markexpr", ["live", "live and not integration", "live or not live", "(live)"]
+)
 def test_dash_m_live_runs_live_tests(markexpr: str) -> None:
     live, _ = _run(markexpr)
     assert live.added == []
