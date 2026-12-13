@@ -14,6 +14,14 @@ import httpx
 REQUIRED_CHECKS = ("ci-ok", "ai-review", "owner-signoff")
 
 
+# Every environment holding secrets must only release them to deployments from `main`.
+# `provider-contract` holds project-owned provider test keys used by provider-contract.yml.
+VERIFIED_ENVIRONMENTS: tuple[str, ...] = ("staging", "production", "provider-contract")
+# The only accepted deployment policy: one *branch* rule named main. A tag rule named main
+# would release the secrets to a tag, so the policy type is checked, not just the name.
+REQUIRED_DEPLOYMENT_POLICIES: list[dict[str, str]] = [{"name": "main", "type": "branch"}]
+
+
 @dataclass
 class RepoSettingsSnapshot:
     """Collected GitHub repository settings state for verification."""
@@ -111,17 +119,20 @@ def verify_snapshot(snapshot: RepoSettingsSnapshot) -> list[str]:
     if "ANTHROPIC_API_KEY" not in snapshot.dependabot_secrets:
         errors.append("Secret ANTHROPIC_API_KEY is missing from Dependabot repository secrets.")
 
-    for env_name in ("staging", "production"):
+    for env_name in VERIFIED_ENVIRONMENTS:
         env_cfg = snapshot.environments.get(env_name)
         if env_cfg is None:
             errors.append(f"Missing GitHub Environment: {env_name}")
             continue
         branch_policies = env_cfg.get("branch_policies") or []
         dep_policy = env_cfg.get("deployment_branch_policy") or {}
-        if not dep_policy.get("custom_branch_policies") or branch_policies != ["main"]:
+        if (
+            not dep_policy.get("custom_branch_policies")
+            or branch_policies != REQUIRED_DEPLOYMENT_POLICIES
+        ):
             errors.append(
-                f"GitHub Environment '{env_name}' must restrict deployment branches to ['main'] "
-                f"(got {branch_policies!r})."
+                f"GitHub Environment '{env_name}' must restrict deployments to the 'main' branch "
+                f"only (got {branch_policies!r})."
             )
         if env_name == "production":
             reviewers = env_cfg.get("reviewers") or []
@@ -210,7 +221,7 @@ def fetch_snapshot(repo: str, token: str, api_url: str = "https://api.github.com
     )
 
     environments: dict[str, dict[str, Any]] = {}
-    for env_name in ("staging", "production"):
+    for env_name in VERIFIED_ENVIRONMENTS:
         env_data = get_json(
             f"/repos/{repo}/environments/{env_name}", f"environment {env_name}", absent_ok=True
         )
@@ -221,8 +232,15 @@ def fetch_snapshot(repo: str, token: str, api_url: str = "https://api.github.com
             f"environment {env_name} branch policies",
             absent_ok=True,
         )
+        # Keep each policy's type: GitHub allows "branch" and "tag" rules with the same name.
+        # An absent type is a branch rule (the API's default).
         branch_policies = (
-            [str(p["name"]) for p in bp.get("branch_policies", [])] if isinstance(bp, dict) else []
+            [
+                {"name": str(p["name"]), "type": str(p.get("type") or "branch")}
+                for p in bp.get("branch_policies", [])
+            ]
+            if isinstance(bp, dict)
+            else []
         )
         reviewers: list[Any] = []
         for rule in env_data.get("protection_rules", []):

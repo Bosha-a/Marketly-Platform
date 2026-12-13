@@ -38,10 +38,11 @@ Implement pull request governance using the following architecture:
    - Dependabot opens weekly (Monday) grouped minor/patch PRs (and individual major PRs) for npm, uv (`apps/api` and `scripts/ci`), and `github-actions`.
    - CI and nightly audits fail on any high or critical vulnerability unless covered by an unexpired (<= 90-day) entry in `.github/audit-exceptions.yml` authored by an owner.
 5. **Ruleset & Settings Verifier (`scripts/ci/verify_repo_settings.py`, `.github/workflows/repo-settings.yml`)**:
-   - Weekly and manual workflow verifying the `main` ruleset (`ci-ok`, `ai-review`, `owner-signoff`, up-to-date branches, linear history, no bypass actors), secret push protection, private vulnerability reporting, external contributor approval, read-only default `GITHUB_TOKEN`, secrets presence, and `staging`/`production` Environments.
+   - Weekly and manual workflow verifying the `main` ruleset (`ci-ok`, `ai-review`, `owner-signoff`, up-to-date branches, linear history, no bypass actors), secret push protection, private vulnerability reporting, external contributor approval, read-only default `GITHUB_TOKEN`, secrets presence, and the `staging`, `production` and `provider-contract` Environments (each restricted to deployments from `main`).
 6. **Pinned Third-Party GitHub Actions (pinned by commit SHA in workflows)**:
    - `actions/checkout`
    - `actions/setup-node`
+   - `actions/upload-artifact` (publishes the `live-report` JSON from `.github/workflows/provider-contract.yml`, kept 30 days)
    - `astral-sh/setup-uv`
    - `supabase/setup-cli`
    - `dorny/paths-filter`

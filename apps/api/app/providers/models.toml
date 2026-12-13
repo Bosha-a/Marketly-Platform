@@ -1,0 +1,41 @@
+# Production AI model catalog (FR-001, FR-002, FR-008).
+# Models remain disabled until official documentation capabilities are verified
+# and the nightly/manual live provider contract suite passes for the entry.
+
+[[models]]
+id = "gemini-3.5-flash-lite"
+provider = "gemini"
+kind = "text"
+display_name = "Gemini 3.5 Flash-Lite"
+doc_url = "https://ai.google.dev/gemini-api/docs/models"
+# Disabled until live suite verifies caption generation against official docs.
+enabled = false
+
+[[models]]
+id = "gemini-nano-banana-2.1"
+provider = "gemini"
+kind = "image"
+display_name = "Gemini Nano Banana 2.1"
+aspect_ratios = ["1:1", "4:5", "1.91:1"]
+doc_url = "https://ai.google.dev/gemini-api/docs/image-generation"
+# Disabled until live suite verifies image generation and aspect ratios (1:1, 4:5, 1.91:1).
+enabled = false
+
+[[models]]
+id = "gpt-6.2-sol"
+provider = "openai"
+kind = "text"
+display_name = "GPT-6.2 Sol"
+doc_url = "https://platform.openai.com/docs/models"
+# Disabled until live suite verifies caption generation against official docs.
+enabled = false
+
+[[models]]
+id = "gpt-image-2.5-flare"
+provider = "openai"
+kind = "image"
+display_name = "GPT Image 2.5 Flare"
+aspect_ratios = ["1:1", "4:5", "1.91:1"]
+doc_url = "https://platform.openai.com/docs/models"
+# Disabled until live suite verifies image generation across all supported ratios.
+enabled = false

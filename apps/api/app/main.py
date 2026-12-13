@@ -19,7 +19,7 @@ from app.config import Settings, get_settings
 from app.errors import REQUEST_MALFORMED, build_error_response, install_error_handlers
 from app.logging import install_redaction
 from app.middleware.request_id import RequestIdMiddleware, UnhandledErrorMiddleware
-from app.providers import close_http_client, open_http_client
+from app.providers import close_http_client, get_registry, open_http_client
 from app.routers.brand_kits import router as brand_kits_router
 from app.routers.content import router as content_router
 from app.routers.credentials import router as credentials_router
@@ -115,6 +115,7 @@ def create_app(
     """Create and configure the FastAPI application."""
     install_redaction()
     resolved = settings if settings is not None else get_settings()
+    get_registry(resolved)
     is_prod = resolved.environment == "production"
     jwks_url = f"{str(resolved.supabase_url).rstrip('/')}/auth/v1/.well-known/jwks.json"
 

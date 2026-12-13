@@ -3417,6 +3417,16 @@
             },
             "description": "Authentication required or token invalid"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation failed"
+          },
           "500": {
             "content": {
               "application/json": {
@@ -3426,16 +3436,6 @@
               }
             },
             "description": "Internal server error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "Not implemented"
           }
         },
         "security": [

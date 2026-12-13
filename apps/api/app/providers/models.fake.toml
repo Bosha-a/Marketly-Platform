@@ -1,0 +1,39 @@
+# Simulated provider model catalog loaded only when FAKE_PROVIDERS=true.
+
+[[models]]
+id = "fake-text-gemini"
+provider = "gemini"
+kind = "text"
+display_name = "Fake Gemini Text"
+doc_url = "https://example.com/docs/fake-gemini-text"
+verified_at = 2026-12-01
+enabled = true
+
+[[models]]
+id = "fake-image-gemini"
+provider = "gemini"
+kind = "image"
+display_name = "Fake Gemini Image"
+aspect_ratios = ["1:1", "4:5", "1.91:1"]
+doc_url = "https://example.com/docs/fake-gemini-image"
+verified_at = 2026-12-01
+enabled = true
+
+[[models]]
+id = "fake-text-openai"
+provider = "openai"
+kind = "text"
+display_name = "Fake OpenAI Text"
+doc_url = "https://example.com/docs/fake-openai-text"
+verified_at = 2026-12-01
+enabled = true
+
+[[models]]
+id = "fake-image-openai"
+provider = "openai"
+kind = "image"
+display_name = "Fake OpenAI Image"
+aspect_ratios = ["1:1", "4:5", "1.91:1"]
+doc_url = "https://example.com/docs/fake-openai-image"
+verified_at = 2026-12-01
+enabled = true

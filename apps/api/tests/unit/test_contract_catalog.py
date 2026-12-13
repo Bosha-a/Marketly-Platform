@@ -31,7 +31,7 @@ CATALOG: list[tuple[str, str, int, tuple[int, ...], bool, bool]] = [
     ("put", "/api/v1/credentials/{provider}", 200, (401, 404, 422, 502), False, False),
     ("post", "/api/v1/credentials/{provider}/verify", 200, (401, 404, 409, 502), False, False),
     ("delete", "/api/v1/credentials/{provider}", 204, (401, 404), False, False),
-    ("get", "/api/v1/models", 200, (401,), True, False),
+    ("get", "/api/v1/models", 200, (401, 422), False, False),
     ("get", "/api/v1/brand-kits", 200, (400, 401, 422), True, False),
     ("post", "/api/v1/brand-kits", 201, (401, 409, 422), True, False),
     ("get", "/api/v1/brand-kits/{brand_kit_id}", 200, (401, 404), True, False),
