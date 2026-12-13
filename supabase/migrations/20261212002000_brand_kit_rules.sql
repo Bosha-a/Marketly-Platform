@@ -16,7 +16,12 @@
 -- The shape checks guarantee that every stored row can be read as BrandKitOut: each colour has
 -- a #RRGGBB hex, one of the five roles and an optional label of at most 40 characters after
 -- trimming; both fonts have a family of 1-60 characters after trimming and one of the three
--- fallbacks. The `case` guards stop jsonb_array_length raising 22023 (instead of a 23514 check
+-- fallbacks. "Trimming" uses exactly the 29 characters Python's str.strip() removes (the
+-- bracket class below, decoded by jsonpath from \uXXXX escapes), so the database and
+-- FontSpec/ColorEntry agree; tests/unit/test_brand_kit_migration.py keeps them in sync.
+-- Timestamps must fit Python's datetime, and an asset's file must sit directly in its own kit's
+-- folder, so deleting a kit can clear that folder without touching another kit's logo.
+-- The `case` guards stop jsonb_array_length raising 22023 (instead of a 23514 check
 -- violation) on a non-array, because check constraints run in no fixed order.
 
 alter table public.brand_kits
@@ -52,7 +57,7 @@ alter table public.brand_kits
                 || @.role == "neutral" || @.role == "background")
             && (!(exists(@.label)) || @.label.type() == "null"
                 || (@.label.type() == "string"
-                    && @.label like_regex "^\\s*.{0,40}\\s*$" flag "s"))
+                    && @.label like_regex "^[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*.{0,40}[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$" flag "s"))
           )')) = jsonb_array_length(colors)
         else false
       end
@@ -64,17 +69,28 @@ alter table public.brand_kits
       coalesce(jsonb_path_exists(fonts, 'strict $ ? (
         @.heading.type() == "object"
         && @.heading.family.type() == "string"
-        && @.heading.family like_regex "^\\s*\\S(.{0,58}\\S)?\\s*$" flag "s"
+        && @.heading.family like_regex "^[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*[^\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000](.{0,58}[^\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000])?[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$" flag "s"
         && @.heading.fallback.type() == "string"
         && (@.heading.fallback == "serif" || @.heading.fallback == "sans-serif"
             || @.heading.fallback == "monospace")
         && @.body.type() == "object"
         && @.body.family.type() == "string"
-        && @.body.family like_regex "^\\s*\\S(.{0,58}\\S)?\\s*$" flag "s"
+        && @.body.family like_regex "^[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*[^\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000](.{0,58}[^\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000])?[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$" flag "s"
         && @.body.fallback.type() == "string"
         && (@.body.fallback == "serif" || @.body.fallback == "sans-serif"
             || @.body.fallback == "monospace")
       )', '{}', true), false)
+    ) not valid,
+  add constraint brand_kits_timestamps_in_range
+    check (
+      created_at >= '0001-01-02 00:00:00+00' and created_at < '9999-12-31 00:00:00+00'
+      and updated_at >= '0001-01-02 00:00:00+00' and updated_at < '9999-12-31 00:00:00+00'
+    ) not valid;
+
+alter table public.brand_assets
+  add constraint brand_assets_path_in_kit_folder
+    check (
+      storage_path ~ ('^' || user_id::text || '/brand-kits/' || brand_kit_id::text || '/[^/]+$')
     ) not valid;
 
 create or replace function private.enforce_brand_kit_limit()
@@ -94,7 +110,15 @@ begin
   from public.brand_kits
   where user_id = new.user_id;
 
-  if v_count >= 20 then
+  -- An insert that collides with one of the user's kits (same id or same name) can't add a
+  -- kit: ON CONFLICT turns it into an update or a no-op, and a plain insert fails with
+  -- 23505. Letting it through keeps PostgREST merge-upserts working at the limit.
+  if v_count >= 20 and not exists (
+    select 1
+    from public.brand_kits
+    where id = new.id
+       or (user_id = new.user_id and lower(name) = lower(new.name))
+  ) then
     raise exception 'brand_kit.limit_reached' using errcode = 'P0001';
   end if;
 

@@ -60,16 +60,55 @@ select id, user_id, name from public.brand_kits
 where not (char_length(name) between 1 and 60 and name = btrim(name))
    or jsonb_typeof(colors) <> 'array'
    or jsonb_array_length(colors) not between 1 and 10
-   or jsonb_array_length(jsonb_path_query_array(colors, '$[*] ? (@.role == "primary")')) <> 1;
+   or jsonb_array_length(jsonb_path_query_array(colors, '$[*] ? (@.role == "primary")')) <> 1
+   or not (created_at >= '0001-01-02 00:00:00+00' and created_at < '9999-12-31 00:00:00+00')
+   or not (updated_at >= '0001-01-02 00:00:00+00' and updated_at < '9999-12-31 00:00:00+00');
+
+select a.id, a.user_id, a.brand_kit_id, a.storage_path from public.brand_assets a
+where a.storage_path !~ ('^' || a.user_id::text || '/brand-kits/' || a.brand_kit_id::text || '/[^/]+$');
 ```
 
 The colour and font shape checks are listed in the migration; if the validate migration fails on
 one of them, its error names the constraint. For each row found:
 
-1. **Untrimmed name:** set `name = btrim(name)`, unless that collides with another of the user's
-   kits; then append ` (2)`.
-2. **Bad colours or fonts:** there is no safe automatic fix. Contact the owner, or delete the kit
-   if it was a test row. Past generations keep their `brand_kit_snapshot`.
+1. **Untrimmed or over-long name.** Names are unique per user ignoring case, so pick the first
+   free candidate: the trimmed name itself, then `<base> (2)`, `<base> (3)`, and so on, where
+   `<base>` is cut short enough that the whole candidate fits in 60 characters:
+
+   ```sql
+   with k as (
+     select id, user_id, left(btrim(name), 60) as base
+     from public.brand_kits where id = '<kit id>'
+   ), candidate as (
+     select c.name
+     from k, lateral (
+       select k.base as name, 1 as n
+       union all
+       select btrim(left(k.base, 60 - char_length(format(' (%s)', n)))) || format(' (%s)', n), n
+       from generate_series(2, 99) as n
+     ) c
+     where not exists (
+       select 1 from public.brand_kits other
+       where other.user_id = k.user_id and other.id <> k.id
+         and lower(other.name) = lower(c.name)
+     )
+     order by c.n
+     limit 1
+   )
+   update public.brand_kits set name = (select name from candidate)
+   where id = '<kit id>';
+   ```
+
+   If the base trims to an empty string, choose a name with the owner instead.
+2. **Bad colours, fonts or timestamps:** there is no safe automatic fix. Contact the owner, or
+   delete the kit if it was a test row. Past generations keep their `brand_kit_snapshot`.
+3. **Asset file outside its kit's folder:** move the object in Storage to
+   `<user_id>/brand-kits/<brand_kit_id>/<file>` and update `storage_path`, or delete the asset.
+   Deleting a kit clears that folder, so a misplaced file is never removed with the wrong kit.
 
 If the validate migration fails, it changes no data and the constraints stay `NOT VALID` (still
 enforced for new rows). Repair the rows, then re-run it.
+
+At the 20-kit limit, an insert that collides with one of the user's existing kits (same id, or
+same name ignoring case) is let through the limit trigger, so a PostgREST merge-upsert of an
+existing kit still works; it updates the row or fails with `23505`, never adding a 21st kit.

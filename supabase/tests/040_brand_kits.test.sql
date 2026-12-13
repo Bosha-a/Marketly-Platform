@@ -1,7 +1,7 @@
 begin;
 \ir _support/helpers.psql
 
-select plan(19);
+select plan(25);
 
 select pg_temp.create_user('bk-a@example.test') as user_a \gset
 select pg_temp.create_user('bk-b@example.test') as user_b \gset
@@ -30,6 +30,23 @@ select throws_ok(
   'P0001',
   'brand_kit.limit_reached',
   '21st brand kit for user A raises P0001 brand_kit.limit_reached'
+);
+
+-- At the limit, an upsert that only updates an existing kit is not a new kit (no inventory growth).
+select lives_ok(
+  format(
+    $q$insert into public.brand_kits (user_id, name, colors, fonts)
+       values (%L, 'kit 1', '[{"hex":"#445566","role":"primary"}]'::jsonb, '{"heading":{"family":"Inter","fallback":"sans-serif"},"body":{"family":"Inter","fallback":"sans-serif"}}'::jsonb)
+       on conflict (user_id, lower(name)) do update set colors = excluded.colors$q$,
+    :'user_a'
+  ),
+  'merge-upsert of an existing kit name succeeds at 20 kits'
+);
+
+select is(
+  (select count(*)::int from public.brand_kits where user_id = :'user_a'::uuid),
+  20,
+  'the upsert updated a kit instead of adding a 21st'
 );
 
 -- Authenticate as user B: A's 20 kits do not count towards B's limit
@@ -216,6 +233,51 @@ select throws_ok(
   '23514',
   'new row for relation "brand_kits" violates check constraint "brand_kits_colors_shape"',
   'brand_kits_colors_shape rejects a non-string role'
+);
+
+select throws_ok(
+  format(
+    $q$insert into public.brand_kits (user_id, name, colors, fonts)
+       values (%L, 'Nbsp Font', '[{"hex":"#112233","role":"primary"}]'::jsonb,
+               '{"heading":{"family":"\u00a0\u3000","fallback":"serif"},"body":{"family":"Inter","fallback":"serif"}}'::jsonb)$q$,
+    :'user_b'
+  ),
+  '23514',
+  'new row for relation "brand_kits" violates check constraint "brand_kits_fonts_shape"',
+  'a family of only non-breaking and ideographic spaces is rejected, as in FontSpec'
+);
+
+select lives_ok(
+  format(
+    $q$insert into public.brand_kits (user_id, name, colors, fonts)
+       values (%L, 'Nbsp Padded', '[{"hex":"#112233","role":"primary"}]'::jsonb,
+               '{"heading":{"family":"\u00a0Inter\u00a0","fallback":"serif"},"body":{"family":"Inter","fallback":"serif"}}'::jsonb)$q$,
+    :'user_b'
+  ),
+  'a family padded with non-breaking spaces is accepted, as in FontSpec'
+);
+
+select throws_ok(
+  format(
+    $q$insert into public.brand_kits (user_id, name, colors, fonts, created_at)
+       values (%L, 'Forever', '[{"hex":"#112233","role":"primary"}]'::jsonb, '{"heading":{"family":"Inter","fallback":"sans-serif"},"body":{"family":"Inter","fallback":"sans-serif"}}'::jsonb, 'infinity')$q$,
+    :'user_b'
+  ),
+  '23514',
+  'new row for relation "brand_kits" violates check constraint "brand_kits_timestamps_in_range"',
+  'a timestamp outside Python datetime range is rejected'
+);
+
+select throws_ok(
+  format(
+    $q$insert into public.brand_assets (user_id, brand_kit_id, kind, storage_path, mime_type, width, height, byte_size)
+       select %L, id, 'icon', %L || '/brand-kits/' || gen_random_uuid() || '/a.png', 'image/png', 10, 10, 10
+       from public.brand_kits where name = 'User B Kit 1'$q$,
+    :'user_b', :'user_b'
+  ),
+  '23514',
+  'new row for relation "brand_assets" violates check constraint "brand_assets_path_in_kit_folder"',
+  'an asset file outside its own kit folder is rejected'
 );
 
 -- A non-array colors value is a check violation (23514), never a 22023 runtime error.

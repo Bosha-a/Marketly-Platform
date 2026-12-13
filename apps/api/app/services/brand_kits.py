@@ -84,15 +84,24 @@ class BrandKitService:
     async def delete(self, kit_id: UUID) -> None:
         """Delete a Brand Kit and its logo files, or raise 404 brand_kit.not_found.
 
-        Logo objects are removed *before* the row: deleting the row cascades the
-        ``brand_assets`` rows that hold the paths, so doing it first would leave orphaned
-        files that a retry could no longer find. If Storage fails, the kit is kept and the
-        request fails, so repeating the DELETE completes the cleanup (FR-006).
+        The kit's Storage folder is cleared before the row, so a Storage failure keeps the
+        kit and the request fails: a retry starts over (FR-006). It is cleared again after
+        the row is gone, to catch a logo uploaded in between; once the row is gone no new
+        ``brand_assets`` row can point at the folder. A DELETE that finds no kit also
+        clears the folder, so retrying a request whose second sweep failed completes it.
+        The folder is under the caller's own prefix, so this never reaches another user.
         """
-        if await self._repo.get(kit_id) is None:
-            raise not_found("brand_kit")
-        await self._repo.remove_asset_objects(await self._repo.list_asset_paths(kit_id))
-        if not await self._repo.delete(kit_id):
+        existed = await self._repo.get(kit_id) is not None
+        if existed:
+            await self._repo.clear_kit_folder(kit_id)
+            existed = await self._repo.delete(kit_id)
+        try:
+            await self._repo.clear_kit_folder(kit_id)
+        except Exception:
+            # Best effort: the outcome (204 or 404) is already decided, and the folder is the
+            # caller's own; a later DELETE of the same id sweeps it again.
+            logger.warning("Logo folder for brand kit %s was not cleared", kit_id, exc_info=True)
+        if not existed:
             raise not_found("brand_kit")
 
 

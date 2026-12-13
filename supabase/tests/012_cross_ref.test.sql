@@ -65,7 +65,7 @@ select throws_ok(
   format(
     $q$insert into public.brand_assets (user_id, brand_kit_id, kind, storage_path, mime_type, width, height, byte_size)
        values (%L, %L, 'primary', %L, 'image/png', 10, 10, 10)$q$,
-    :'user_b', :'kit_a', :'user_b' || '/brand-kits/k/a.png'
+    :'user_b', :'kit_a', :'user_b' || '/brand-kits/' || :'kit_a' || '/a.png'
   ),
   '23503', null, 'brand_assets rejects cross-tenant brand_kit_id with 23503'
 );

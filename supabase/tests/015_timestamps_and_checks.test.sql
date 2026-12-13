@@ -229,7 +229,7 @@ select throws_ok(
   format(
     $q$insert into public.brand_assets (user_id, brand_kit_id, kind, storage_path, mime_type, width, height, byte_size)
        values (%L, %L, 'banner', %L, 'image/png', 100, 100, 100)$q$,
-    :'alice_id', :'kit_id', :'alice_id' || '/brand-kits/k/bad.png'
+    :'alice_id', :'kit_id', :'alice_id' || '/brand-kits/' || :'kit_id' || '/bad.png'
   ),
   '23514',
   null,

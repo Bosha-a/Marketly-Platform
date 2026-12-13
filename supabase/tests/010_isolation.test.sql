@@ -89,7 +89,7 @@ select is((select count(*)::int from upd), 0, 'brand_assets: B update on A affec
 with del as (delete from public.brand_assets where id = :'asset_a'::uuid returning 1)
 select is((select count(*)::int from del), 0, 'brand_assets: B delete on A affects 0 rows');
 select throws_ok(
-  format($q$insert into public.brand_assets (user_id, brand_kit_id, kind, storage_path, mime_type, width, height, byte_size) values (%L, %L, 'icon', %L, 'image/png', 10, 10, 10)$q$, :'user_a', :'kit_a', :'user_a' || '/brand-kits/x/y.png'),
+  format($q$insert into public.brand_assets (user_id, brand_kit_id, kind, storage_path, mime_type, width, height, byte_size) values (%L, %L, 'icon', %L, 'image/png', 10, 10, 10)$q$, :'user_a', :'kit_a', :'user_a' || '/brand-kits/' || :'kit_a' || '/y.png'),
   '42501', null, 'brand_assets: B insert with user_id = A throws 42501'
 );
 

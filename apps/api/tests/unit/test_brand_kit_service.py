@@ -33,9 +33,17 @@ def _row(created: str, *, colors: Any = None) -> dict[str, Any]:
 
 
 class _FakeRepo:
-    def __init__(self, *, rows: list[dict[str, Any]] | None = None, storage_error: bool = False):
+    def __init__(
+        self,
+        *,
+        rows: list[dict[str, Any]] | None = None,
+        storage_error: bool = False,
+        fail_sweep: int | None = None,
+    ):
         self.rows = rows or []
         self.storage_error = storage_error
+        self.fail_sweep = fail_sweep
+        self.sweeps = 0
         self.calls: list[str] = []
         self.deleted = False
 
@@ -46,13 +54,10 @@ class _FakeRepo:
         self.calls.append("get")
         return None if self.deleted or not self.rows else self.rows[0]
 
-    async def list_asset_paths(self, kit_id: UUID) -> list[str]:
-        self.calls.append("list_asset_paths")
-        return [f"u/brand-kits/{kit_id}/primary.png"]
-
-    async def remove_asset_objects(self, paths: list[str]) -> None:
-        self.calls.append("remove_asset_objects")
-        if self.storage_error:
+    async def clear_kit_folder(self, kit_id: UUID) -> None:
+        self.calls.append("clear_kit_folder")
+        self.sweeps += 1
+        if self.storage_error and (self.fail_sweep is None or self.sweeps == self.fail_sweep):
             raise RuntimeError("storage unavailable")
 
     async def delete(self, kit_id: UUID) -> bool:
@@ -65,27 +70,40 @@ def _service(repo: _FakeRepo) -> BrandKitService:
     return BrandKitService(cast(BrandKitRepo, repo))
 
 
-async def test_delete_removes_logo_objects_before_the_row() -> None:
+async def test_delete_clears_the_folder_before_and_after_the_row() -> None:
     repo = _FakeRepo(rows=[_row("2026-12-13T08:00:00+00:00")])
     await _service(repo).delete(uuid4())
-    assert repo.calls == ["get", "list_asset_paths", "remove_asset_objects", "delete"]
+    assert repo.calls == ["get", "clear_kit_folder", "delete", "clear_kit_folder"]
 
 
-async def test_storage_failure_keeps_the_kit_so_a_retry_can_finish() -> None:
-    repo = _FakeRepo(rows=[_row("2026-12-13T08:00:00+00:00")], storage_error=True)
+async def test_storage_failure_before_the_row_keeps_the_kit() -> None:
+    repo = _FakeRepo(rows=[_row("2026-12-13T08:00:00+00:00")], storage_error=True, fail_sweep=1)
     with pytest.raises(RuntimeError):
         await _service(repo).delete(uuid4())
     assert "delete" not in repo.calls
     assert repo.deleted is False
 
 
-async def test_delete_of_missing_kit_is_404_without_touching_storage() -> None:
+async def test_storage_failure_after_the_row_still_reports_success() -> None:
+    repo = _FakeRepo(rows=[_row("2026-12-13T08:00:00+00:00")], storage_error=True, fail_sweep=2)
+    await _service(repo).delete(uuid4())  # no exception: the kit is gone
+    assert repo.deleted is True
+
+
+async def test_delete_of_missing_kit_sweeps_own_folder_then_404s() -> None:
     repo = _FakeRepo(rows=[])
     with pytest.raises(ApiError) as exc_info:
         await _service(repo).delete(uuid4())
     assert exc_info.value.status == 404
     assert exc_info.value.code == "brand_kit.not_found"
-    assert repo.calls == ["get"]
+    assert repo.calls == ["get", "clear_kit_folder"]
+
+
+async def test_missing_kit_is_still_404_when_storage_is_down() -> None:
+    repo = _FakeRepo(rows=[], storage_error=True)
+    with pytest.raises(ApiError) as exc_info:
+        await _service(repo).delete(uuid4())
+    assert exc_info.value.status == 404
 
 
 async def test_list_skips_an_unreadable_row_and_keeps_paginating() -> None:

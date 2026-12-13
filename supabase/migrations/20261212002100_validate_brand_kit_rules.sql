@@ -11,3 +11,5 @@ alter table public.brand_kits validate constraint brand_kits_colors_count;
 alter table public.brand_kits validate constraint brand_kits_one_primary;
 alter table public.brand_kits validate constraint brand_kits_colors_shape;
 alter table public.brand_kits validate constraint brand_kits_fonts_shape;
+alter table public.brand_kits validate constraint brand_kits_timestamps_in_range;
+alter table public.brand_assets validate constraint brand_assets_path_in_kit_folder;
