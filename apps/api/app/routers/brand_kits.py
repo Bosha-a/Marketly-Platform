@@ -12,7 +12,6 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, Response, UploadFile
 
 from app.auth.deps import CurrentUser, get_current_user
-from app.errors import NOT_IMPLEMENTED, ApiError
 from app.schemas.brand_kits import (
     BrandKitCreate,
     BrandKitOut,
@@ -102,25 +101,30 @@ async def delete_brand_kit(
 @router.put(
     "/{brand_kit_id}/logos/{logo_kind}",
     response_model=LogoOut,
-    responses=error_responses(400, 401, 404, 413, 415, 422, 501),
+    responses=error_responses(400, 401, 404, 413, 415, 422),
 )
-def put_brand_kit_logo(
+async def put_brand_kit_logo(
     brand_kit_id: UUID,
     logo_kind: LogoKind,
     file: Annotated[UploadFile, File()],
+    _user: Annotated[CurrentUser, Depends(get_current_user)],
+    service: Annotated[BrandKitService, Depends(get_brand_kit_service)],
 ) -> LogoOut:
     """Upload or replace a Brand Kit logo asset."""
-    _ = (brand_kit_id, logo_kind, file)
-    raise ApiError(501, NOT_IMPLEMENTED, "Not implemented yet.")
+    return await service.put_logo(brand_kit_id, logo_kind, file)
 
 
 @router.delete(
     "/{brand_kit_id}/logos/{logo_kind}",
     status_code=204,
     response_class=Response,
-    responses=error_responses(401, 404, 501),
+    responses=error_responses(401, 404),
 )
-def delete_brand_kit_logo(brand_kit_id: UUID, logo_kind: LogoKind) -> None:
+async def delete_brand_kit_logo(
+    brand_kit_id: UUID,
+    logo_kind: LogoKind,
+    _user: Annotated[CurrentUser, Depends(get_current_user)],
+    service: Annotated[BrandKitService, Depends(get_brand_kit_service)],
+) -> None:
     """Delete a Brand Kit logo asset."""
-    _ = (brand_kit_id, logo_kind)
-    raise ApiError(501, NOT_IMPLEMENTED, "Not implemented yet.")
+    await service.delete_logo(brand_kit_id, logo_kind)

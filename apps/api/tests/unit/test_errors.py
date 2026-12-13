@@ -11,6 +11,9 @@ from pydantic import BaseModel, Field, SecretStr
 
 from app.config import Settings
 from app.errors import (
+    ASSET_NOT_FOUND,
+    ASSET_TOO_LARGE,
+    ASSET_UNSUPPORTED_TYPE,
     BRAND_KIT_LIMIT_REACHED,
     BRAND_KIT_NAME_TAKEN,
     BRAND_KIT_NOT_FOUND,
@@ -207,6 +210,15 @@ def test_error_code_catalog_constants_match_schema_pattern() -> None:
     assert BRAND_KIT_NOT_FOUND == "brand_kit.not_found"
     assert BRAND_KIT_LIMIT_REACHED == "brand_kit.limit_reached"
     assert BRAND_KIT_NAME_TAKEN == "brand_kit.name_taken"
+    for expected_asset_code in (
+        ASSET_TOO_LARGE,
+        ASSET_UNSUPPORTED_TYPE,
+        ASSET_NOT_FOUND,
+    ):
+        assert expected_asset_code in ERROR_CODE_CATALOG
+    assert ASSET_TOO_LARGE == "asset.too_large"
+    assert ASSET_UNSUPPORTED_TYPE == "asset.unsupported_type"
+    assert ASSET_NOT_FOUND == "asset.not_found"
     for code in ERROR_CODE_CATALOG:
         body = ErrorBody(code=code, message="Example error.", request_id=rid)
         assert body.code == code

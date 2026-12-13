@@ -310,6 +310,7 @@ async def test_delete_removes_logo_objects(
     integration_settings: Settings,
 ) -> None:
     """FR-006: deleting a kit removes its logo files, not only the asset rows."""
+    from app.storage import signing
     from tests.support.isolation import _PNG_1X1
 
     created = await api.post(
@@ -321,7 +322,13 @@ async def test_delete_removes_logo_objects(
 
     db = user_db_for(user_a.id, SecretStr(user_a.token), integration_settings)
     try:
-        await db.storage.from_("brand-assets").upload(path, _PNG_1X1, {"content-type": "image/png"})
+        await signing.upload_object(
+            integration_settings,
+            "brand-assets",
+            path,
+            _PNG_1X1,
+            "image/png",
+        )
         await (
             db.table("brand_assets")
             .insert(

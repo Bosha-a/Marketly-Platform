@@ -1,7 +1,7 @@
 begin;
 \ir _support/helpers.psql
 
-select plan(15);
+select plan(16);
 
 select pg_temp.create_user('storage-a@example.test') as user_a \gset
 select pg_temp.create_user('storage-b@example.test') as user_b \gset
@@ -79,14 +79,20 @@ with upd_gen as (
 )
 select is((select count(*)::int from upd_gen), 0, 'user B cannot update A object in generated-images');
 
--- B can upload under B's own prefix, but cannot rename that object into A's prefix.
-select lives_ok(
+-- B cannot upload directly into brand-assets even under B's own prefix (API-only writes).
+select throws_ok(
   format($q$insert into storage.objects (bucket_id, name) values ('brand-assets', %L)$q$, :'user_b' || '/own.png'),
-  'user B can upload under own prefix'
+  '42501', null, 'user B cannot upload directly to brand-assets under own prefix'
+);
+
+-- B can upload under B's own prefix in generated-images, but cannot rename that object into A's prefix.
+select lives_ok(
+  format($q$insert into storage.objects (bucket_id, name) values ('generated-images', %L)$q$, :'user_b' || '/own.png'),
+  'user B can upload under own prefix in generated-images'
 );
 select throws_ok(
   format(
-    $q$update storage.objects set name = %L where bucket_id = 'brand-assets' and name = %L$q$,
+    $q$update storage.objects set name = %L where bucket_id = 'generated-images' and name = %L$q$,
     :'user_a' || '/planted.png',
     :'user_b' || '/own.png'
   ),

@@ -15,6 +15,7 @@ from pydantic import SecretStr
 
 from app.config import Settings
 from app.db.user_db import user_db_for
+from app.storage import signing
 
 _PARAM_RE = re.compile(r"\{([^}]+)\}")
 
@@ -279,10 +280,12 @@ async def seed_all(
             )
             .execute()
         )
-        await db.storage.from_("brand-assets").upload(
+        await signing.upload_object(
+            settings,
+            "brand-assets",
             asset_path,
             _PNG_1X1,
-            {"content-type": "image/png"},
+            "image/png",
         )
         await (
             db.table("generations")
@@ -426,7 +429,7 @@ async def cleanup_seeded(
         asset_path = seeded.get("asset_path")
         image_path = seeded.get("image_path")
         if isinstance(asset_path, str):
-            await db.storage.from_("brand-assets").remove([asset_path])
+            await signing.remove_objects(settings, "brand-assets", [asset_path])
         if isinstance(image_path, str):
             await db.storage.from_("generated-images").remove([image_path])
     except Exception:
