@@ -11,6 +11,9 @@ from pydantic import BaseModel, Field, SecretStr
 
 from app.config import Settings
 from app.errors import (
+    BRAND_KIT_LIMIT_REACHED,
+    BRAND_KIT_NAME_TAKEN,
+    BRAND_KIT_NOT_FOUND,
     CREDENTIALS_BAD_FORMAT,
     CREDENTIALS_INVALID,
     CREDENTIALS_MESSAGES,
@@ -195,6 +198,15 @@ def test_error_code_catalog_constants_match_schema_pattern() -> None:
     assert MODEL_UNKNOWN == "model.unknown"
     assert MODEL_DISABLED == "model.disabled"
     assert MODEL_PROVIDER_MISMATCH == "model.provider_mismatch"
+    for expected_brand_kit_code in (
+        BRAND_KIT_NOT_FOUND,
+        BRAND_KIT_LIMIT_REACHED,
+        BRAND_KIT_NAME_TAKEN,
+    ):
+        assert expected_brand_kit_code in ERROR_CODE_CATALOG
+    assert BRAND_KIT_NOT_FOUND == "brand_kit.not_found"
+    assert BRAND_KIT_LIMIT_REACHED == "brand_kit.limit_reached"
+    assert BRAND_KIT_NAME_TAKEN == "brand_kit.name_taken"
     for code in ERROR_CODE_CATALOG:
         body = ErrorBody(code=code, message="Example error.", request_id=rid)
         assert body.code == code

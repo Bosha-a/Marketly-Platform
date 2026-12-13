@@ -18,13 +18,13 @@ values
 
 insert into public.brand_kits (id, user_id, name, colors, fonts)
 values
-  (:'kit_a'::uuid, :'user_a'::uuid, 'Cascade Kit A', '[]'::jsonb, '{}'::jsonb),
-  (:'kit_b'::uuid, :'user_b'::uuid, 'Cascade Kit B', '[]'::jsonb, '{}'::jsonb);
+  (:'kit_a'::uuid, :'user_a'::uuid, 'Cascade Kit A', '[{"hex":"#111111","role":"primary"}]'::jsonb, '{"heading":{"family":"Inter","fallback":"sans-serif"},"body":{"family":"Inter","fallback":"sans-serif"}}'::jsonb),
+  (:'kit_b'::uuid, :'user_b'::uuid, 'Cascade Kit B', '[{"hex":"#222222","role":"primary"}]'::jsonb, '{"heading":{"family":"Inter","fallback":"sans-serif"},"body":{"family":"Inter","fallback":"sans-serif"}}'::jsonb);
 
 insert into public.brand_assets (user_id, brand_kit_id, kind, storage_path, mime_type, width, height, byte_size)
 values
-  (:'user_a'::uuid, :'kit_a'::uuid, 'primary', :'user_a' || '/brand-kits/k/a.png', 'image/png', 10, 10, 10),
-  (:'user_b'::uuid, :'kit_b'::uuid, 'primary', :'user_b' || '/brand-kits/k/b.png', 'image/png', 10, 10, 10);
+  (:'user_a'::uuid, :'kit_a'::uuid, 'primary', :'user_a' || '/brand-kits/' || :'kit_a' || '/a.png', 'image/png', 10, 10, 10),
+  (:'user_b'::uuid, :'kit_b'::uuid, 'primary', :'user_b' || '/brand-kits/' || :'kit_b' || '/b.png', 'image/png', 10, 10, 10);
 
 insert into public.generations (
   id, user_id, brand_kit_id, brand_kit_snapshot, platform, provider,

@@ -38,12 +38,14 @@ from (
 ) as owners(u, g)
 cross join generate_series(1, 5000) as s;
 
+alter table public.brand_kits disable trigger brand_kits_limit;
+
 insert into public.brand_kits (user_id, name, colors, fonts, created_at)
 select
   u,
   'Kit ' || s,
-  '[]'::jsonb,
-  '{}'::jsonb,
+  '[{"hex":"#111111","role":"primary"}]'::jsonb,
+  '{"heading":{"family":"Inter","fallback":"sans-serif"},"body":{"family":"Inter","fallback":"sans-serif"}}'::jsonb,
   now() - (s || ' seconds')::interval
 from (
   values
@@ -51,6 +53,8 @@ from (
     (:'user_b'::uuid)
 ) as owners(u)
 cross join generate_series(1, 100) as s;
+
+alter table public.brand_kits enable trigger brand_kits_limit;
 
 analyze public.content_items;
 analyze public.brand_kits;

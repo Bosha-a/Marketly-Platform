@@ -1,4 +1,4 @@
-"""Brand Kit and logo asset endpoints (stub).
+"""Brand Kit and logo asset endpoints.
 
 Ownership: Owning features must raise ``not_found("brand_kit")`` or ``not_found("logo")``
 for resources belonging to other users, and must never raise ``ApiError(403, ...)``.
@@ -11,6 +11,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Response, UploadFile
 
+from app.auth.deps import CurrentUser, get_current_user
 from app.errors import NOT_IMPLEMENTED, ApiError
 from app.schemas.brand_kits import (
     BrandKitCreate,
@@ -20,6 +21,7 @@ from app.schemas.brand_kits import (
     LogoOut,
 )
 from app.schemas.common import Page, PageParams, error_responses
+from app.services.brand_kits import BrandKitService, get_brand_kit_service
 
 router = APIRouter(prefix="/api/v1/brand-kits", tags=["brand-kits"])
 
@@ -27,58 +29,74 @@ router = APIRouter(prefix="/api/v1/brand-kits", tags=["brand-kits"])
 @router.get(
     "",
     response_model=Page[BrandKitOut],
-    responses=error_responses(400, 401, 422, 501),
+    responses=error_responses(400, 401, 422),
 )
-def list_brand_kits(params: Annotated[PageParams, Depends()]) -> Page[BrandKitOut]:
+async def list_brand_kits(
+    params: Annotated[PageParams, Depends()],
+    _user: Annotated[CurrentUser, Depends(get_current_user)],
+    service: Annotated[BrandKitService, Depends(get_brand_kit_service)],
+) -> Page[BrandKitOut]:
     """List the caller's Brand Kits with cursor pagination."""
-    _ = params
-    raise ApiError(501, NOT_IMPLEMENTED, "Not implemented yet.")
+    return await service.list(params)
 
 
 @router.post(
     "",
     status_code=201,
     response_model=BrandKitOut,
-    responses=error_responses(400, 401, 409, 422, 501),
+    responses=error_responses(400, 401, 409, 422),
 )
-def create_brand_kit(payload: BrandKitCreate) -> BrandKitOut:
+async def create_brand_kit(
+    payload: BrandKitCreate,
+    _user: Annotated[CurrentUser, Depends(get_current_user)],
+    service: Annotated[BrandKitService, Depends(get_brand_kit_service)],
+) -> BrandKitOut:
     """Create a new Brand Kit."""
-    _ = payload
-    raise ApiError(501, NOT_IMPLEMENTED, "Not implemented yet.")
+    return await service.create(payload)
 
 
 @router.get(
     "/{brand_kit_id}",
     response_model=BrandKitOut,
-    responses=error_responses(401, 404, 501),
+    responses=error_responses(401, 404),
 )
-def get_brand_kit(brand_kit_id: UUID) -> BrandKitOut:
+async def get_brand_kit(
+    brand_kit_id: UUID,
+    _user: Annotated[CurrentUser, Depends(get_current_user)],
+    service: Annotated[BrandKitService, Depends(get_brand_kit_service)],
+) -> BrandKitOut:
     """Get a single Brand Kit by ID."""
-    _ = brand_kit_id
-    raise ApiError(501, NOT_IMPLEMENTED, "Not implemented yet.")
+    return await service.get(brand_kit_id)
 
 
 @router.patch(
     "/{brand_kit_id}",
     response_model=BrandKitOut,
-    responses=error_responses(400, 401, 404, 409, 422, 501),
+    responses=error_responses(400, 401, 404, 409, 422),
 )
-def update_brand_kit(brand_kit_id: UUID, payload: BrandKitUpdate) -> BrandKitOut:
+async def update_brand_kit(
+    brand_kit_id: UUID,
+    payload: BrandKitUpdate,
+    _user: Annotated[CurrentUser, Depends(get_current_user)],
+    service: Annotated[BrandKitService, Depends(get_brand_kit_service)],
+) -> BrandKitOut:
     """Update a Brand Kit."""
-    _ = (brand_kit_id, payload)
-    raise ApiError(501, NOT_IMPLEMENTED, "Not implemented yet.")
+    return await service.update(brand_kit_id, payload)
 
 
 @router.delete(
     "/{brand_kit_id}",
     status_code=204,
     response_class=Response,
-    responses=error_responses(401, 404, 501),
+    responses=error_responses(401, 404),
 )
-def delete_brand_kit(brand_kit_id: UUID) -> None:
+async def delete_brand_kit(
+    brand_kit_id: UUID,
+    _user: Annotated[CurrentUser, Depends(get_current_user)],
+    service: Annotated[BrandKitService, Depends(get_brand_kit_service)],
+) -> None:
     """Delete a Brand Kit."""
-    _ = brand_kit_id
-    raise ApiError(501, NOT_IMPLEMENTED, "Not implemented yet.")
+    await service.delete(brand_kit_id)
 
 
 @router.put(

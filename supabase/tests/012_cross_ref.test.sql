@@ -14,7 +14,7 @@ select gen_random_uuid() as content_a_regen \gset
 
 -- Seed A's kit, generation, source content item, and regenerated content item
 insert into public.brand_kits (id, user_id, name, colors, fonts)
-values (:'kit_a'::uuid, :'user_a'::uuid, 'XRef Kit A', '[]'::jsonb, '{}'::jsonb);
+values (:'kit_a'::uuid, :'user_a'::uuid, 'XRef Kit A', '[{"hex":"#111111","role":"primary"}]'::jsonb, '{"heading":{"family":"Inter","fallback":"sans-serif"},"body":{"family":"Inter","fallback":"sans-serif"}}'::jsonb);
 
 insert into public.generations (
   id, user_id, brand_kit_id, brand_kit_snapshot, platform, provider,
@@ -65,7 +65,7 @@ select throws_ok(
   format(
     $q$insert into public.brand_assets (user_id, brand_kit_id, kind, storage_path, mime_type, width, height, byte_size)
        values (%L, %L, 'primary', %L, 'image/png', 10, 10, 10)$q$,
-    :'user_b', :'kit_a', :'user_b' || '/brand-kits/k/a.png'
+    :'user_b', :'kit_a', :'user_b' || '/brand-kits/' || :'kit_a' || '/a.png'
   ),
   '23503', null, 'brand_assets rejects cross-tenant brand_kit_id with 23503'
 );

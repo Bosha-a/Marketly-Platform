@@ -46,6 +46,9 @@ PROVIDER_BAD_RESPONSE: Final = "provider.bad_response"
 MODEL_UNKNOWN: Final = "model.unknown"
 MODEL_DISABLED: Final = "model.disabled"
 MODEL_PROVIDER_MISMATCH: Final = "model.provider_mismatch"
+BRAND_KIT_NOT_FOUND: Final = "brand_kit.not_found"
+BRAND_KIT_LIMIT_REACHED: Final = "brand_kit.limit_reached"
+BRAND_KIT_NAME_TAKEN: Final = "brand_kit.name_taken"
 INTERNAL_ERROR = "internal.error"
 NOT_IMPLEMENTED = "not_implemented"
 
@@ -78,6 +81,9 @@ ERROR_CODE_CATALOG: tuple[str, ...] = (
     MODEL_UNKNOWN,
     MODEL_DISABLED,
     MODEL_PROVIDER_MISMATCH,
+    BRAND_KIT_NOT_FOUND,
+    BRAND_KIT_LIMIT_REACHED,
+    BRAND_KIT_NAME_TAKEN,
     INTERNAL_ERROR,
     NOT_IMPLEMENTED,
 )
