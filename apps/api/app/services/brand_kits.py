@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
+from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import Depends
+from pydantic import ValidationError
 
 from app.auth.deps import CurrentUser, get_current_user
 from app.db.user_db import UserDb, get_user_db
@@ -16,9 +19,15 @@ from app.repositories.brand_kits import BrandKitRepo
 from app.schemas.brand_kits import BrandKitCreate, BrandKitOut, BrandKitUpdate
 from app.schemas.common import Page, PageParams, encode_cursor
 
+logger = logging.getLogger(__name__)
+
 
 def _row_to_out(row: dict[str, Any]) -> BrandKitOut:
     return BrandKitOut.model_validate({**row, "logos": []})
+
+
+def _parse_created_at(row: dict[str, Any]) -> datetime:
+    return datetime.fromisoformat(str(row["created_at"]).replace("Z", "+00:00"))
 
 
 class BrandKitService:
@@ -32,9 +41,19 @@ class BrandKitService:
         rows = await self._repo.list(params.limit, params.decoded_cursor)
         has_more = len(rows) > params.limit
         page_rows = rows[: params.limit]
-        items = [_row_to_out(row) for row in page_rows]
+        items: list[BrandKitOut] = []
+        for row in page_rows:
+            try:
+                items.append(_row_to_out(row))
+            except ValidationError:
+                # Defence in depth: the database checks keep new rows readable, but a legacy
+                # row written before they were validated must not take the whole page down.
+                logger.warning("Skipping unreadable brand_kits row %s", row.get("id"))
+        # The cursor comes from the last raw row, so a skipped row never stalls pagination.
         next_cursor = (
-            encode_cursor(items[-1].created_at, items[-1].id) if has_more and items else None
+            encode_cursor(_parse_created_at(page_rows[-1]), UUID(str(page_rows[-1]["id"])))
+            if has_more and page_rows
+            else None
         )
         return Page[BrandKitOut](items=items, next_cursor=next_cursor)
 
@@ -63,11 +82,18 @@ class BrandKitService:
         return _row_to_out(row)
 
     async def delete(self, kit_id: UUID) -> None:
-        """Delete a Brand Kit or raise 404 brand_kit.not_found."""
-        deleted = await self._repo.delete(kit_id)
-        if not deleted:
+        """Delete a Brand Kit and its logo files, or raise 404 brand_kit.not_found.
+
+        Logo objects are removed *before* the row: deleting the row cascades the
+        ``brand_assets`` rows that hold the paths, so doing it first would leave orphaned
+        files that a retry could no longer find. If Storage fails, the kit is kept and the
+        request fails, so repeating the DELETE completes the cleanup (FR-006).
+        """
+        if await self._repo.get(kit_id) is None:
             raise not_found("brand_kit")
-        # feature 009: remove logo files after the row is deleted
+        await self._repo.remove_asset_objects(await self._repo.list_asset_paths(kit_id))
+        if not await self._repo.delete(kit_id):
+            raise not_found("brand_kit")
 
 
 def get_brand_kit_service(

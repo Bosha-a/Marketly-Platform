@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 _NAME_TAKEN_MESSAGE = "You already have a Brand Kit with this name."
 _LIMIT_REACHED_MESSAGE = "Brand Kit limit reached. You can have up to 20."
 _UNIQUE_NAME_INDEX = "brand_kits_user_lower_name_idx"
+BRAND_ASSETS_BUCKET = "brand-assets"
 
 
 def _map_postgrest_error(exc: PostgrestAPIError) -> NoReturn:
@@ -118,6 +119,23 @@ class BrandKitRepo:
             _map_postgrest_error(exc)
         rows = cast(list[dict[str, Any]], resp.data)
         return rows[0] if rows else None
+
+    async def list_asset_paths(self, kit_id: UUID) -> builtins.list[str]:
+        """Return the storage paths of the kit's logo assets (RLS limits them to the owner)."""
+        resp = await (
+            self._db.table("brand_assets")
+            .select("storage_path")
+            .eq("brand_kit_id", str(kit_id))
+            .execute()
+        )
+        rows = cast(list[dict[str, Any]], resp.data)
+        return [str(row["storage_path"]) for row in rows if row.get("storage_path")]
+
+    async def remove_asset_objects(self, paths: builtins.list[str]) -> None:
+        """Delete logo objects from Storage as the owner. Missing objects are not an error,
+        so the call is safe to repeat; any other failure propagates."""
+        if paths:
+            await self._db.storage.from_(BRAND_ASSETS_BUCKET).remove(paths)
 
     async def delete(self, kit_id: UUID) -> bool:
         """Delete a kit by ID and return True if a row was deleted."""

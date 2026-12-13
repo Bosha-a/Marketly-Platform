@@ -1,7 +1,7 @@
 begin;
 \ir _support/helpers.psql
 
-select plan(13);
+select plan(19);
 
 select pg_temp.create_user('bk-a@example.test') as user_a \gset
 select pg_temp.create_user('bk-b@example.test') as user_b \gset
@@ -144,6 +144,78 @@ select throws_ok(
   '23514',
   'new row for relation "brand_kits" violates check constraint "brand_kits_one_primary"',
   'brand_kits_one_primary rejects two primaries'
+);
+
+select throws_ok(
+  format(
+    $q$insert into public.brand_kits (user_id, name, colors, fonts)
+       values (%L, 'Bad Hex', '[{"hex":"#12345G","role":"primary"}]'::jsonb,
+               '{"heading":{"family":"Inter","fallback":"sans-serif"},"body":{"family":"Inter","fallback":"sans-serif"}}'::jsonb)$q$,
+    :'user_b'
+  ),
+  '23514',
+  'new row for relation "brand_kits" violates check constraint "brand_kits_colors_shape"',
+  'brand_kits_colors_shape rejects a malformed hex'
+);
+
+select throws_ok(
+  format(
+    $q$insert into public.brand_kits (user_id, name, colors, fonts)
+       values (%L, 'Bad Role', '[{"hex":"#112233","role":"primary"},{"hex":"#445566","role":"brand"}]'::jsonb,
+               '{"heading":{"family":"Inter","fallback":"sans-serif"},"body":{"family":"Inter","fallback":"sans-serif"}}'::jsonb)$q$,
+    :'user_b'
+  ),
+  '23514',
+  'new row for relation "brand_kits" violates check constraint "brand_kits_colors_shape"',
+  'brand_kits_colors_shape rejects an unknown role'
+);
+
+select throws_ok(
+  format(
+    $q$insert into public.brand_kits (user_id, name, colors, fonts)
+       values (%L, 'Long Label', '[{"hex":"#112233","role":"primary","label":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}]'::jsonb,
+               '{"heading":{"family":"Inter","fallback":"sans-serif"},"body":{"family":"Inter","fallback":"sans-serif"}}'::jsonb)$q$,
+    :'user_b'
+  ),
+  '23514',
+  'new row for relation "brand_kits" violates check constraint "brand_kits_colors_shape"',
+  'brand_kits_colors_shape rejects a label over 40 characters'
+);
+
+select throws_ok(
+  format(
+    $q$insert into public.brand_kits (user_id, name, colors, fonts)
+       values (%L, 'Bad Fonts', '[{"hex":"#112233","role":"primary"}]'::jsonb,
+               '{"heading":{"family":"Inter","fallback":"cursive"},"body":{"family":"Inter","fallback":"serif"}}'::jsonb)$q$,
+    :'user_b'
+  ),
+  '23514',
+  'new row for relation "brand_kits" violates check constraint "brand_kits_fonts_shape"',
+  'brand_kits_fonts_shape rejects an unknown fallback'
+);
+
+select throws_ok(
+  format(
+    $q$insert into public.brand_kits (user_id, name, colors, fonts)
+       values (%L, 'Nested Colour', '[{"hex":"#112233","role":"primary"},[{"hex":"#445566","role":"accent"}]]'::jsonb,
+               '{"heading":{"family":"Inter","fallback":"sans-serif"},"body":{"family":"Inter","fallback":"sans-serif"}}'::jsonb)$q$,
+    :'user_b'
+  ),
+  '23514',
+  'new row for relation "brand_kits" violates check constraint "brand_kits_colors_shape"',
+  'brand_kits_colors_shape rejects a nested array element'
+);
+
+select throws_ok(
+  format(
+    $q$insert into public.brand_kits (user_id, name, colors, fonts)
+       values (%L, 'Numeric Role', '[{"hex":"#112233","role":"primary"},{"hex":"#445566","role":7}]'::jsonb,
+               '{"heading":{"family":"Inter","fallback":"sans-serif"},"body":{"family":"Inter","fallback":"sans-serif"}}'::jsonb)$q$,
+    :'user_b'
+  ),
+  '23514',
+  'new row for relation "brand_kits" violates check constraint "brand_kits_colors_shape"',
+  'brand_kits_colors_shape rejects a non-string role'
 );
 
 -- A non-array colors value is a check violation (23514), never a 22023 runtime error.

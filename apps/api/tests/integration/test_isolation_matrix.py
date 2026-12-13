@@ -41,6 +41,10 @@ async def test_isolation_matrix_across_all_id_endpoints_fr_014_qa_r2_adm_ac1(
             attacker=TestIdentity(id=user_b.id, token=user_b.token),
             victim_ids=seeded["ids"],
             client=api,
+            # A valid, non-empty update, so the PATCH reaches the ownership check (404).
+            body_overrides={
+                "PATCH /api/v1/brand-kits/{brand_kit_id}": {"name": "Matrix Rename"},
+            },
         )
 
         print(

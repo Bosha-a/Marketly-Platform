@@ -302,3 +302,48 @@ async def test_delete_keeps_generation_snapshot(
         assert snap["name"] == "Snapshot Kit"
     finally:
         await db.aclose()
+
+
+async def test_delete_removes_logo_objects(
+    api: httpx.AsyncClient,
+    user_a: TestUser,
+    integration_settings: Settings,
+) -> None:
+    """FR-006: deleting a kit removes its logo files, not only the asset rows."""
+    from tests.support.isolation import _PNG_1X1
+
+    created = await api.post(
+        "/api/v1/brand-kits", headers=_auth(user_a), json=_kit_payload("Logo Kit")
+    )
+    assert created.status_code == 201
+    kit_id = created.json()["id"]
+    path = f"{user_a.id}/brand-kits/{kit_id}/{uuid4()}.png"
+
+    db = user_db_for(user_a.id, SecretStr(user_a.token), integration_settings)
+    try:
+        await db.storage.from_("brand-assets").upload(path, _PNG_1X1, {"content-type": "image/png"})
+        await (
+            db.table("brand_assets")
+            .insert(
+                {
+                    "user_id": str(user_a.id),
+                    "brand_kit_id": kit_id,
+                    "kind": "primary",
+                    "storage_path": path,
+                    "mime_type": "image/png",
+                    "width": 1,
+                    "height": 1,
+                    "byte_size": len(_PNG_1X1),
+                }
+            )
+            .execute()
+        )
+
+        deleted = await api.delete(f"/api/v1/brand-kits/{kit_id}", headers=_auth(user_a))
+        assert deleted.status_code == 204
+
+        folder = path.rsplit("/", 1)[0]
+        remaining = await db.storage.from_("brand-assets").list(folder)
+        assert [obj for obj in remaining if obj.get("name") == path.rsplit("/", 1)[1]] == []
+    finally:
+        await db.aclose()

@@ -5,20 +5,30 @@
 -- serialize per user and cannot exceed 20 kits (`P0001` `brand_kit.limit_reached`).
 -- Check constraints use built-in PostgreSQL functions only so authenticated callers require no
 -- extra EXECUTE grants.
+--
+-- Rollout: the checks are added NOT VALID, so this migration takes its exclusive lock only
+-- briefly and never scans the table. They apply to every new or updated row from now on.
+-- Existing rows are checked by 20261212002100_validate_brand_kit_rules.sql, in its own
+-- transaction, under a lock that doesn't block reads or writes. Legacy rows that break a rule
+-- (possible only through direct PostgREST writes, since the API returned 501 until now) are
+-- repaired or removed first: see docs/runbooks/migrations.md, "Brand Kit rules".
+--
+-- The shape checks guarantee that every stored row can be read as BrandKitOut: each colour has
+-- a #RRGGBB hex, one of the five roles and an optional label of at most 40 characters after
+-- trimming; both fonts have a family of 1-60 characters after trimming and one of the three
+-- fallbacks. The `case` guards stop jsonb_array_length raising 22023 (instead of a 23514 check
+-- violation) on a non-array, because check constraints run in no fixed order.
 
 alter table public.brand_kits
   add constraint brand_kits_name_trimmed_len
-    check (char_length(name) between 1 and 60 and name = btrim(name)),
-  -- `case` guards: check constraints run in no fixed order, and jsonb_array_length raises
-  -- 22023 (not 23514) on a non-array, which would surface as a 500 instead of a check
-  -- violation. The existing jsonb_typeof check still reports the wrong type.
+    check (char_length(name) between 1 and 60 and name = btrim(name)) not valid,
   add constraint brand_kits_colors_count
     check (
       case when jsonb_typeof(colors) = 'array'
         then jsonb_array_length(colors) between 1 and 10
         else false
       end
-    ),
+    ) not valid,
   add constraint brand_kits_one_primary
     check (
       case when jsonb_typeof(colors) = 'array'
@@ -27,7 +37,45 @@ alter table public.brand_kits
         ) = 1
         else false
       end
-    );
+    ) not valid,
+  -- Every element must match; counting the matches (instead of searching for a bad one)
+  -- fails closed, because an element whose predicate is "unknown" is simply not counted.
+  -- The strict pass rejects non-object elements first: lax mode would unwrap a nested array.
+  add constraint brand_kits_colors_shape
+    check (
+      case when jsonb_typeof(colors) = 'array'
+        then not jsonb_path_exists(colors, 'strict $[*] ? (@.type() != "object")')
+          and jsonb_array_length(jsonb_path_query_array(colors, 'lax $[*] ? (
+            @.hex.type() == "string" && @.hex like_regex "^#[0-9A-Fa-f]{6}$"
+            && @.role.type() == "string"
+            && (@.role == "primary" || @.role == "secondary" || @.role == "accent"
+                || @.role == "neutral" || @.role == "background")
+            && (!(exists(@.label)) || @.label.type() == "null"
+                || (@.label.type() == "string"
+                    && @.label like_regex "^\\s*.{0,40}\\s*$" flag "s"))
+          )')) = jsonb_array_length(colors)
+        else false
+      end
+    ) not valid,
+  -- Strict mode: a missing key or a wrong type makes the filter unknown, so nothing matches
+  -- and the row is rejected. coalesce() turns any suppressed error into a rejection too.
+  add constraint brand_kits_fonts_shape
+    check (
+      coalesce(jsonb_path_exists(fonts, 'strict $ ? (
+        @.heading.type() == "object"
+        && @.heading.family.type() == "string"
+        && @.heading.family like_regex "^\\s*\\S(.{0,58}\\S)?\\s*$" flag "s"
+        && @.heading.fallback.type() == "string"
+        && (@.heading.fallback == "serif" || @.heading.fallback == "sans-serif"
+            || @.heading.fallback == "monospace")
+        && @.body.type() == "object"
+        && @.body.family.type() == "string"
+        && @.body.family like_regex "^\\s*\\S(.{0,58}\\S)?\\s*$" flag "s"
+        && @.body.fallback.type() == "string"
+        && (@.body.fallback == "serif" || @.body.fallback == "sans-serif"
+            || @.body.fallback == "monospace")
+      )', '{}', true), false)
+    ) not valid;
 
 create or replace function private.enforce_brand_kit_limit()
 returns trigger

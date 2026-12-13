@@ -44,3 +44,32 @@ uv run --project scripts/ci python scripts/ci/check_migrations.py --base origin/
 ## Schema Drift Detection
 
 In the staging and production deployment pipeline (feature `016`), `supabase db diff --linked` runs before release and **fails if any diff is non-empty**, catching out-of-band dashboard edits immediately (`FR-010`).
+
+## Brand Kit rules (feature 008)
+
+`20261212002000_brand_kit_rules.sql` adds the Brand Kit checks `NOT VALID`: they apply to every
+new or updated row at once, without scanning the table under an exclusive lock.
+`20261212002100_validate_brand_kit_rules.sql` then validates them in its own transaction, under a
+lock that doesn't block reads or writes.
+
+Legacy rows that break a rule can only exist from direct PostgREST writes, because the API
+returned 501 until feature 008. Before deploying, find them:
+
+```sql
+select id, user_id, name from public.brand_kits
+where not (char_length(name) between 1 and 60 and name = btrim(name))
+   or jsonb_typeof(colors) <> 'array'
+   or jsonb_array_length(colors) not between 1 and 10
+   or jsonb_array_length(jsonb_path_query_array(colors, '$[*] ? (@.role == "primary")')) <> 1;
+```
+
+The colour and font shape checks are listed in the migration; if the validate migration fails on
+one of them, its error names the constraint. For each row found:
+
+1. **Untrimmed name:** set `name = btrim(name)`, unless that collides with another of the user's
+   kits; then append ` (2)`.
+2. **Bad colours or fonts:** there is no safe automatic fix. Contact the owner, or delete the kit
+   if it was a test row. Past generations keep their `brand_kit_snapshot`.
+
+If the validate migration fails, it changes no data and the constraints stay `NOT VALID` (still
+enforced for new rows). Repair the rows, then re-run it.

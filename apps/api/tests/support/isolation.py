@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID, uuid4
@@ -125,6 +126,7 @@ def fill_request(
     op: Operation,
     victim_ids: dict[str, str],
     openapi: dict[str, Any],
+    body_overrides: Mapping[str, Any] | None = None,
 ) -> tuple[str, str, dict[str, Any], dict[str, str]]:
     """Build concrete path, request kwargs, and headers for an Operation."""
 
@@ -153,7 +155,12 @@ def fill_request(
     content = request_body.get("content", {})
     schemas = openapi.get("components", {}).get("schemas", {})
 
-    if "application/json" in content:
+    override_key = f"{op.method} {op.path}"
+    if body_overrides is not None and override_key in body_overrides:
+        # A sampled body can fail validation (for example a PATCH whose fields are all
+        # optional samples to `{}`), which would return 422 before ownership is checked.
+        req_kwargs["json"] = body_overrides[override_key]
+    elif "application/json" in content:
         body_schema = content["application/json"].get("schema", {})
         req_kwargs["json"] = _sample_value(body_schema, schemas)
     elif "multipart/form-data" in content:
@@ -169,6 +176,7 @@ async def run_matrix(
     victim_ids: dict[str, str],
     client: httpx.AsyncClient,
     path_prefix: str = "/api/v1",
+    body_overrides: Mapping[str, Any] | None = None,
 ) -> MatrixResult:
     """Invoke every selected OpenAPI operation as attacker against victim's IDs."""
     openapi = app.openapi()
@@ -177,7 +185,9 @@ async def run_matrix(
 
     for op in operations:
         label = f"{op.method} {op.path}"
-        method, concrete_path, req_kwargs, headers = fill_request(op, victim_ids, openapi)
+        method, concrete_path, req_kwargs, headers = fill_request(
+            op, victim_ids, openapi, body_overrides
+        )
         headers["Authorization"] = f"Bearer {attacker.token}"
 
         response = await client.request(method, concrete_path, headers=headers, **req_kwargs)
