@@ -42,6 +42,10 @@ class SanitizedImage:
     height: int
 
 
+# ``transparency`` carries a PNG tRNS colour key for RGB/L images; everything else in ``info``
+# (comments, text, EXIF, XMP, DPI...) is dropped before encoding.
+_KEPT_INFO_KEYS = frozenset({"transparency"})
+
 _FORMAT_META: dict[Literal["PNG", "JPEG", "WEBP"], tuple[ImageFormat, str, str]] = {
     "PNG": ("png", "image/png", "png"),
     "JPEG": ("jpeg", "image/jpeg", "jpg"),
@@ -91,6 +95,9 @@ def sanitize(data: bytes) -> SanitizedImage:
 
             icc_profile = opened.info.get("icc_profile") or transposed.info.get("icc_profile")
             prepared = _prepare_mode(transposed, sniffed)
+            # Encoders read some metadata from ``info`` (JPEG writes ``comment`` back as a COM
+            # segment). Keep only what rendering needs; ICC is passed explicitly below.
+            prepared.info = {k: v for k, v in prepared.info.items() if k in _KEPT_INFO_KEYS}
 
             out_buf = io.BytesIO()
             save_kwargs: dict[str, Any] = {}

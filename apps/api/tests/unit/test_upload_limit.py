@@ -1,4 +1,4 @@
-"""Unit tests for the logo upload Content-Length middleware (T022)."""
+"""Unit tests for the logo upload body-size middleware (T022)."""
 
 from __future__ import annotations
 
@@ -76,38 +76,46 @@ def test_other_routes_not_blocked_by_logo_upload_limit() -> None:
     assert resp.status_code != 413
 
 
-def _chunks(total: int, size: int = 256 * 1024):  # type: ignore[no-untyped-def]
-    sent = 0
-    while sent < total:
-        step = min(size, total - sent)
-        sent += step
-        yield b"x" * step
+def test_streamed_messages_each_under_the_cap_are_cut_off_once_their_total_passes_it() -> None:
+    """Drive the middleware directly: seven 1 MB messages, no Content-Length, and a probe app
+    that consumes the whole body. The total, not any single message, trips the cap."""
+    import anyio
 
+    from app.middleware.upload_limit import MAX_LOGO_UPLOAD_BODY_BYTES, LogoUploadLimitMiddleware
 
-def test_chunked_body_over_6mb_is_cut_off_with_413() -> None:
-    """No Content-Length (chunked): the streamed bytes are counted, so the cap still holds."""
-    app = create_app(_make_settings())
-    app.dependency_overrides[get_current_user] = _fake_user
-    client = TestClient(app)
+    chunk = b"x" * (1024 * 1024)
+    assert len(chunk) < MAX_LOGO_UPLOAD_BODY_BYTES
+    messages = [{"type": "http.request", "body": chunk, "more_body": True} for _ in range(7)]
+    messages[-1]["more_body"] = False
+    consumed = 0
 
-    resp = client.put(
-        f"/api/v1/brand-kits/{uuid4()}/logos/primary",
-        headers={"Content-Type": "multipart/form-data; boundary=x"},
-        content=_chunks(7 * 1024 * 1024),
-    )
-    assert resp.status_code == 413
-    assert resp.json()["error"]["code"] == "asset.too_large"
-    assert resp.json()["error"]["request_id"] == resp.headers["X-Request-ID"]
+    async def probe(scope, receive, send):  # type: ignore[no-untyped-def]
+        nonlocal consumed
+        while True:
+            message = await receive()
+            consumed += len(message.get("body", b""))
+            if not message.get("more_body"):
+                break
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
 
+    async def receive():  # type: ignore[no-untyped-def]
+        return messages.pop(0)
 
-def test_chunked_body_under_6mb_reaches_the_route() -> None:
-    app = create_app(_make_settings())
-    app.dependency_overrides[get_current_user] = _fake_user
-    client = TestClient(app)
+    sent: list[dict[str, object]] = []
 
-    resp = client.put(
-        f"/api/v1/brand-kits/{uuid4()}/logos/primary",
-        headers={"Content-Type": "multipart/form-data; boundary=x"},
-        content=_chunks(64 * 1024),
-    )
-    assert resp.status_code != 413
+    async def send(message):  # type: ignore[no-untyped-def]
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "PUT",
+        "path": f"/api/v1/brand-kits/{uuid4()}/logos/primary",
+        "headers": [(b"content-type", b"multipart/form-data; boundary=x")],
+    }
+    anyio.run(LogoUploadLimitMiddleware(probe), scope, receive, send)
+
+    assert sent[0]["status"] == 413
+    assert consumed <= MAX_LOGO_UPLOAD_BODY_BYTES
+    # The 7th message pushes the total past 6 MB: the app never sees it.
+    assert consumed == 6 * len(chunk)

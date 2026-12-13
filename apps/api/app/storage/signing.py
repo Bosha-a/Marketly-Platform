@@ -8,6 +8,7 @@ ownership and the API sanitizes the uploaded image (BK-R3, FR-002).
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -16,6 +17,8 @@ from uuid import UUID
 
 from app.config import Settings
 from app.security.service_role import get_service_client
+
+logger = logging.getLogger(__name__)
 
 _FOLDER_PAGE_SIZE = 100
 _MAX_FOLDER_SWEEPS = 20
@@ -27,9 +30,11 @@ def _utcnow() -> datetime:
 
 def _validate_storage_path(path: str, *, min_segments: int = 2) -> str:
     """Validate that a storage path is owner-UUID-prefixed and free of traversal tokens."""
-    if not path or "\\" in path or ".." in path:
+    if not path or "\\" in path:
         raise ValueError(f"Unsafe storage path: {path!r}")
     segments = path.split("/")
+    if any(seg in {".", ".."} for seg in segments):
+        raise ValueError(f"Unsafe storage path: {path!r}")
     if len(segments) < min_segments or any(not seg for seg in segments):
         raise ValueError(f"Invalid storage path segments: {path!r}")
     try:
@@ -37,6 +42,15 @@ def _validate_storage_path(path: str, *, min_segments: int = 2) -> str:
     except ValueError as exc:
         raise ValueError(f"Storage path must start with a user UUID: {path!r}") from exc
     return path
+
+
+def is_valid_storage_path(path: str) -> bool:
+    """True when ``path`` passes the same checks every gateway call applies."""
+    try:
+        _validate_storage_path(path)
+    except ValueError:
+        return False
+    return True
 
 
 @asynccontextmanager
@@ -129,7 +143,11 @@ async def signed_urls(
     paths: Sequence[str],
     expires_in: int = 600,
 ) -> dict[str, tuple[str, datetime]]:
-    """Create short-lived signed URLs for ``paths`` in one batched Storage call."""
+    """Create short-lived signed URLs for ``paths`` in one batched Storage call.
+
+    A path Storage can't sign (for example, its object is missing) is logged and left out of
+    the result, so one bad logo never fails the others. A failure of the call itself raises.
+    """
     validated = [_validate_storage_path(path) for path in paths]
     if not validated:
         return {}
@@ -139,11 +157,10 @@ async def signed_urls(
     expires_at = issued_at + timedelta(seconds=expires_in)
     result: dict[str, tuple[str, datetime]] = {}
     for item in items:
-        if item.get("error"):
-            raise RuntimeError(f"Failed to sign {item.get('path')!r}: {item.get('error')}")
-        item_path = str(item["path"])
+        item_path = str(item.get("path"))
         raw_url = cast(str | None, item.get("signedURL") or item.get("signedUrl"))
-        if not raw_url:
-            raise RuntimeError(f"Missing signed URL for {item_path!r}")
+        if item.get("error") or not raw_url:
+            logger.warning("Could not sign %s: %s", item_path, item.get("error") or "no URL")
+            continue
         result[item_path] = (raw_url, expires_at)
     return result

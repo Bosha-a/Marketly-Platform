@@ -106,6 +106,8 @@ class _FakeStorageClient:
         "",
         "not-a-uuid/brand-kits/kit/logo.png",
         f"{uuid4()}/../other/logo.png",
+        f"{uuid4()}/brand-kits/./logo.png",
+        f"{uuid4()}/brand-kits/..",
         f"{uuid4()}\\brand-kits\\logo.png",
         f"/{uuid4()}/brand-kits/logo.png",
         f"{uuid4()}/brand-kits//logo.png",
@@ -199,3 +201,30 @@ async def test_clear_folder_pages_and_removes_direct_files_only(
     assert all(p.startswith(f"{folder}/") for p in removed_paths)
     assert all("nested-subdir" not in p for p in removed_paths)
     assert fake_client.session.closed is True
+
+
+def test_dots_inside_a_file_name_are_not_traversal() -> None:
+    assert signing.is_valid_storage_path(f"{uuid4()}/brand-kits/{uuid4()}/logo..png")
+    assert not signing.is_valid_storage_path(f"{uuid4()}/brand-kits/../logo.png")
+
+
+async def test_signed_urls_leaves_out_a_path_storage_cannot_sign(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    good = f"{uuid4()}/brand-kits/{uuid4()}/a.png"
+    missing = f"{uuid4()}/brand-kits/{uuid4()}/gone.png"
+
+    class _PartlyFailingBucket(_FakeBucket):
+        async def create_signed_urls(
+            self, paths: builtins.list[str], expires_in: int
+        ) -> builtins.list[dict[str, Any]]:
+            return [
+                {"error": None, "path": good, "signedURL": "https://storage.test/a"},
+                {"error": "Object not found", "path": missing, "signedURL": None},
+            ]
+
+    monkeypatch.setattr(
+        signing, "get_service_client", lambda _s: _FakeStorageClient(_PartlyFailingBucket())
+    )
+    urls = await signing.signed_urls(_make_settings(), "brand-assets", [good, missing])
+    assert list(urls) == [good]

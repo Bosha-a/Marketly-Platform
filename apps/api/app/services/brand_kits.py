@@ -10,8 +10,9 @@ from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
 import anyio.to_thread
-from fastapi import Depends, Request, UploadFile
+from fastapi import Depends, Request
 from pydantic import ValidationError
+from starlette.datastructures import UploadFile
 
 from app.auth.deps import CurrentUser, get_current_user
 from app.config import Settings
@@ -45,6 +46,7 @@ logger = logging.getLogger(__name__)
 BRAND_ASSETS_BUCKET: Literal["brand-assets"] = "brand-assets"
 LOGO_SIGNED_URL_TTL_S = 600
 _UPLOAD_CHUNK_BYTES = 64 * 1024
+_SLOT_WRITE_ATTEMPTS = 5
 _LOGO_KIND_ORDER: dict[str, int] = {
     LogoKind.PRIMARY.value: 0,
     LogoKind.LIGHT.value: 1,
@@ -95,26 +97,42 @@ class BrandKitService:
         self._user_id = user_id
 
     async def _hydrate_logos_by_kit(self, kit_ids: Sequence[UUID]) -> dict[str, list[LogoOut]]:
+        """Signed logos per kit. Logos are optional decoration on a kit read: any failure here
+        (a row that can't be read, a path that fails validation, a file Storage can't sign,
+        or Storage being down) is logged and leaves that logo out, never the kit."""
         if self._asset_repo is None or not kit_ids:
             return {}
-        asset_rows = await self._asset_repo.list_for_kits(kit_ids)
-        if not asset_rows:
+        try:
+            asset_rows = await self._asset_repo.list_for_kits(kit_ids)
+            paths = []
+            for row in asset_rows:
+                path = str(row.get("storage_path", ""))
+                if signing.is_valid_storage_path(path):
+                    paths.append(path)
+                else:
+                    logger.warning("Skipping logo %s with an invalid storage path", row.get("id"))
+            signed = (
+                await signing.signed_urls(
+                    self._require_settings(),
+                    BRAND_ASSETS_BUCKET,
+                    paths,
+                    expires_in=LOGO_SIGNED_URL_TTL_S,
+                )
+                if paths
+                else {}
+            )
+        except Exception:
+            logger.warning("Could not load logos for %d kit(s)", len(kit_ids), exc_info=True)
             return {}
 
-        paths = [str(row["storage_path"]) for row in asset_rows]
-        signed = await signing.signed_urls(
-            self._require_settings(),
-            BRAND_ASSETS_BUCKET,
-            paths,
-            expires_in=LOGO_SIGNED_URL_TTL_S,
-        )
         grouped: dict[str, list[LogoOut]] = {}
         for row in asset_rows:
-            path = str(row["storage_path"])
-            url, expires_at = signed[path]
-            kit_key = str(row["brand_kit_id"])
-            grouped.setdefault(kit_key, []).append(
-                LogoOut(
+            link = signed.get(str(row.get("storage_path", "")))
+            if link is None:
+                continue
+            url, expires_at = link
+            try:
+                logo = LogoOut(
                     kind=LogoKind(str(row["kind"])),
                     url=url,
                     mime_type=str(row["mime_type"]),
@@ -122,7 +140,10 @@ class BrandKitService:
                     height=int(row["height"]),
                     expires_at=expires_at,
                 )
-            )
+            except (KeyError, TypeError, ValueError):
+                logger.warning("Skipping unreadable brand_assets row %s", row.get("id"))
+                continue
+            grouped.setdefault(str(row["brand_kit_id"]), []).append(logo)
         for logos in grouped.values():
             logos.sort(key=lambda item: _LOGO_KIND_ORDER.get(item.kind.value, 99))
         return grouped
@@ -203,10 +224,20 @@ class BrandKitService:
         if not existed:
             raise not_found("brand_kit")
 
-    async def put_logo(self, kit_id: UUID, kind: LogoKind, upload: UploadFile) -> LogoOut:
-        """Validate, sanitize, store, and sign a Brand Kit logo upload (R6)."""
+    async def require_kit(self, kit_id: UUID) -> None:
+        """Raise 404 ``brand_kit.not_found`` unless the caller owns ``kit_id`` (RLS)."""
         if await self._repo.get(kit_id) is None:
             raise not_found("brand_kit")
+
+    async def put_logo(self, kit_id: UUID, kind: LogoKind, upload: UploadFile) -> LogoOut:
+        """Validate, sanitize, store, and sign a Brand Kit logo upload (R6).
+
+        The new file is uploaded under a fresh name, then the slot's row is pointed at it with
+        a compare-and-swap, so the file removed afterwards is exactly the one this request
+        displaced, even when other PUTs or DELETEs for the same slot run at the same time.
+        A retried PUT is therefore safe: it displaces, and removes, the previous attempt's file.
+        """
+        await self.require_kit(kit_id)
 
         raw_bytes = await _read_upload_bounded(upload)
         try:
@@ -220,9 +251,6 @@ class BrandKitService:
         settings = self._require_settings()
         user_id = self._require_user_id()
 
-        old_row = await asset_repo.get(kit_id, kind)
-        old_path = str(old_row["storage_path"]) if old_row is not None else None
-
         new_path = f"{user_id}/brand-kits/{kit_id}/{uuid4()}.{sanitized.ext}"
         await signing.upload_object(
             settings,
@@ -231,28 +259,30 @@ class BrandKitService:
             sanitized.data,
             sanitized.mime_type,
         )
+        fields: dict[str, Any] = {
+            "kit_id": kit_id,
+            "kind": kind,
+            "storage_path": new_path,
+            "mime_type": sanitized.mime_type,
+            "width": sanitized.width,
+            "height": sanitized.height,
+            "byte_size": len(sanitized.data),
+        }
+        displaced: str | None = None
         try:
-            await asset_repo.upsert(
-                kit_id=kit_id,
-                kind=kind,
-                storage_path=new_path,
-                mime_type=sanitized.mime_type,
-                width=sanitized.width,
-                height=sanitized.height,
-                byte_size=len(sanitized.data),
-            )
+            displaced = await self._point_slot_at(asset_repo, fields)
         except Exception:
-            try:
-                await signing.remove_objects(settings, BRAND_ASSETS_BUCKET, [new_path])
-            except Exception:
-                logger.warning("Failed to clean up logo %s after DB error", new_path, exc_info=True)
-            raise
+            if not await self._slot_names(asset_repo, kit_id, kind, new_path):
+                raise
+            # The write committed and only its response was lost. Carry on: the file it
+            # displaced is unknown and stays behind, under the kit folder that kit delete sweeps.
+            logger.warning("Logo write for %s committed despite an error", new_path)
 
-        if old_path is not None and old_path != new_path:
+        if displaced is not None and displaced != new_path:
             try:
-                await signing.remove_objects(settings, BRAND_ASSETS_BUCKET, [old_path])
+                await signing.remove_objects(settings, BRAND_ASSETS_BUCKET, [displaced])
             except Exception:
-                logger.warning("Failed to remove old logo file %s", old_path, exc_info=True)
+                logger.warning("Failed to remove old logo file %s", displaced, exc_info=True)
 
         url, expires_at = await signing.signed_url(
             settings,
@@ -269,24 +299,58 @@ class BrandKitService:
             expires_at=expires_at,
         )
 
-    async def delete_logo(self, kit_id: UUID, kind: LogoKind) -> None:
-        """Delete a Brand Kit logo record and best-effort remove its object from Storage (R8)."""
-        if await self._repo.get(kit_id) is None:
-            raise not_found("brand_kit")
+    async def _point_slot_at(
+        self, asset_repo: BrandAssetRepo, fields: dict[str, Any]
+    ) -> str | None:
+        """Make the slot name ``fields["storage_path"]``; return the path it displaced."""
+        for _ in range(_SLOT_WRITE_ATTEMPTS):
+            current = await asset_repo.get(fields["kit_id"], fields["kind"])
+            if current is None:
+                if await asset_repo.insert(**fields):
+                    return None
+                continue  # another request filled the slot first; swap against its row
+            expected = str(current["storage_path"])
+            if await asset_repo.replace(expected_path=expected, **fields):
+                return expected
+        raise RuntimeError("Logo slot kept changing; giving up")
 
+    async def _slot_names(
+        self, asset_repo: BrandAssetRepo, kit_id: UUID, kind: LogoKind, new_path: str
+    ) -> bool:
+        """After a failed write: True if the slot names ``new_path`` anyway (the write
+        committed). Otherwise the new file is removed, unless the state can't be read, in
+        which case it is kept rather than risk deleting a file a committed row names."""
+        settings = self._require_settings()
+        try:
+            current = await asset_repo.get(kit_id, kind)
+        except Exception:
+            logger.warning("Kept %s: could not confirm whether its row committed", new_path)
+            return False
+        if current is not None and str(current["storage_path"]) == new_path:
+            return True
+        try:
+            await signing.remove_objects(settings, BRAND_ASSETS_BUCKET, [new_path])
+        except Exception:
+            logger.warning("Failed to clean up logo %s after DB error", new_path, exc_info=True)
+        return False
+
+    async def delete_logo(self, kit_id: UUID, kind: LogoKind) -> None:
+        """Delete a Brand Kit logo record and best-effort remove its object from Storage (R8).
+
+        The file removed is the one named by the row this call deleted, not by an earlier
+        read, so an overlapping PUT can't make it remove the wrong file.
+        """
+        await self.require_kit(kit_id)
         asset_repo = self._require_asset_repo()
         settings = self._require_settings()
 
-        existing = await asset_repo.get(kit_id, kind)
-        if existing is None:
+        deleted_path = await asset_repo.delete(kit_id, kind)
+        if deleted_path is None:
             raise ApiError(status=404, code=ASSET_NOT_FOUND, message="Logo not found.")
-
-        old_path = str(existing["storage_path"])
-        await asset_repo.delete(kit_id, kind)
         try:
-            await signing.remove_objects(settings, BRAND_ASSETS_BUCKET, [old_path])
+            await signing.remove_objects(settings, BRAND_ASSETS_BUCKET, [deleted_path])
         except Exception:
-            logger.warning("Failed to remove deleted logo file %s", old_path, exc_info=True)
+            logger.warning("Failed to remove deleted logo file %s", deleted_path, exc_info=True)
 
     async def snapshot_for_kit(self, kit_id: UUID) -> dict[str, Any]:
         """Load a kit and its stored asset paths into an immutable BrandKitSnapshot."""

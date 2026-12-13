@@ -73,51 +73,86 @@ class _FakeKitRepo:
 
 
 class _FakeAssetRepo:
+    """In-memory ``(kit, kind)`` slot with the repo's insert / compare-and-swap / delete API."""
+
     def __init__(
         self,
         existing: dict[str, Any] | None = None,
         *,
         fail_upsert: bool = False,
-        deleted_ok: bool = True,
+        commit_then_fail: bool = False,
+        fail_get_after_write: bool = False,
+        races: int = 0,
         events: list[str] | None = None,
     ) -> None:
         self.existing = existing
         self.fail_upsert = fail_upsert
-        self.deleted_ok = deleted_ok
+        self.commit_then_fail = commit_then_fail
+        self.fail_get_after_write = fail_get_after_write
+        self.races = races
         self.calls: list[str] = []
         self.events = events
         self.last_upsert: dict[str, Any] | None = None
+        self._wrote = False
+
+    def _log(self, name: str) -> None:
+        self.calls.append(name)
+        if self.events is not None:
+            self.events.append(name)
 
     async def get(self, kit_id: UUID, kind: LogoKind) -> dict[str, Any] | None:
-        self.calls.append("asset.get")
-        if self.events is not None:
-            self.events.append("asset.get")
+        self._log("asset.get")
+        if self._wrote and self.fail_get_after_write:
+            raise RuntimeError("db unreachable")
         return self.existing
 
-    async def upsert(self, **kwargs: Any) -> dict[str, Any]:
-        self.calls.append("asset.upsert")
-        if self.events is not None:
-            self.events.append("asset.upsert")
+    def _write(self, fields: dict[str, Any]) -> None:
+        self._wrote = True
         if self.fail_upsert:
             raise RuntimeError("db upsert failed")
-        self.last_upsert = kwargs
-        return {
+        row = {
             "id": str(uuid4()),
-            "brand_kit_id": str(kwargs["kit_id"]),
-            "kind": kwargs["kind"].value,
-            "storage_path": kwargs["storage_path"],
-            "mime_type": kwargs["mime_type"],
-            "width": kwargs["width"],
-            "height": kwargs["height"],
-            "byte_size": kwargs["byte_size"],
+            "brand_kit_id": str(fields["kit_id"]),
+            "kind": fields["kind"].value,
+            "storage_path": fields["storage_path"],
+            "mime_type": fields["mime_type"],
+            "width": fields["width"],
+            "height": fields["height"],
+            "byte_size": fields["byte_size"],
         }
+        self.existing = row
+        self.last_upsert = fields
+        if self.commit_then_fail:
+            raise RuntimeError("response lost after commit")
 
-    async def delete(self, kit_id: UUID, kind: LogoKind) -> bool:
-        self.calls.append("asset.delete")
-        return self.deleted_ok
+    async def insert(self, **fields: Any) -> bool:
+        self._log("asset.upsert")
+        if self.existing is not None and not self.fail_upsert:
+            return False
+        self._write(fields)
+        return True
+
+    async def replace(self, *, expected_path: str, **fields: Any) -> bool:
+        self._log("asset.upsert")
+        if self.races > 0:
+            self.races -= 1
+            self.existing = {**(self.existing or {}), "storage_path": f"racer-{self.races}.png"}
+            return False
+        if self.existing is None or self.existing["storage_path"] != expected_path:
+            return False
+        self._write(fields)
+        return True
+
+    async def delete(self, kit_id: UUID, kind: LogoKind) -> str | None:
+        self._log("asset.delete")
+        if self.existing is None:
+            return None
+        path = str(self.existing["storage_path"])
+        self.existing = None
+        return path
 
     async def list_for_kits(self, kit_ids: list[UUID]) -> list[dict[str, Any]]:
-        self.calls.append("asset.list_for_kits")
+        self._log("asset.list_for_kits")
         return [self.existing] if self.existing is not None else []
 
 
@@ -205,8 +240,8 @@ async def test_put_logo_write_order_and_thread_offload(monkeypatch: pytest.Monke
     assert events == [
         "kit.get",
         "sanitize",
-        "asset.get",
         "storage.upload",
+        "asset.get",
         "asset.upsert",
         "storage.remove",
         "storage.sign",
@@ -349,3 +384,179 @@ async def test_delete_logo_missing_kit_and_missing_asset() -> None:
         await missing_asset_service.delete_logo(kit_id, LogoKind.PRIMARY)
     assert exc_asset.value.status == 404
     assert exc_asset.value.code == ASSET_NOT_FOUND
+
+
+def _service(kit_repo: Any, asset_repo: Any, user_id: UUID) -> BrandKitService:
+    return BrandKitService(
+        cast(BrandKitRepo, kit_repo),
+        asset_repo=cast(BrandAssetRepo, asset_repo),
+        settings=_make_settings(),
+        user_id=user_id,
+    )
+
+
+def _patch_storage(monkeypatch: pytest.MonkeyPatch) -> tuple[list[str], list[str]]:
+    uploaded: list[str] = []
+    removed: list[str] = []
+
+    async def _upload(_s: Settings, _b: str, path: str, _d: bytes, _ct: str) -> None:
+        uploaded.append(path)
+
+    async def _remove(_s: Settings, _b: str, paths: list[str]) -> None:
+        removed.extend(paths)
+
+    async def _sign(
+        _s: Settings, _b: str, path: str, expires_in: int = 600
+    ) -> tuple[str, datetime]:
+        return f"https://signed.test/{path}", datetime.now(UTC) + timedelta(seconds=expires_in)
+
+    monkeypatch.setattr(signing, "upload_object", _upload)
+    monkeypatch.setattr(signing, "remove_objects", _remove)
+    monkeypatch.setattr(signing, "signed_url", _sign)
+    return uploaded, removed
+
+
+async def test_write_committed_despite_error_keeps_new_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lost response after commit must not delete the file the committed row names."""
+    user_id, kit_id = uuid4(), uuid4()
+    uploaded, removed = _patch_storage(monkeypatch)
+    asset_repo = _FakeAssetRepo(existing=None, commit_then_fail=True)
+
+    out = await _service(_FakeKitRepo(_kit_row(kit_id, user_id)), asset_repo, user_id).put_logo(
+        kit_id, LogoKind.PRIMARY, _upload(_png_bytes())
+    )
+
+    assert removed == []
+    assert asset_repo.existing is not None
+    assert asset_repo.existing["storage_path"] == uploaded[0]
+    assert out.url.endswith(uploaded[0])
+
+
+async def test_unknown_commit_state_keeps_new_file_and_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user_id, kit_id = uuid4(), uuid4()
+    _uploaded, removed = _patch_storage(monkeypatch)
+    asset_repo = _FakeAssetRepo(existing=None, fail_upsert=True, fail_get_after_write=True)
+
+    with pytest.raises(RuntimeError, match="db upsert failed"):
+        await _service(_FakeKitRepo(_kit_row(kit_id, user_id)), asset_repo, user_id).put_logo(
+            kit_id, LogoKind.PRIMARY, _upload(_png_bytes())
+        )
+    assert removed == []
+
+
+async def test_concurrent_replace_removes_exactly_the_displaced_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Another PUT swaps the slot between our read and our write: we swap against its file
+    and remove that one, never the file we first read (which the racer already removed)."""
+    user_id, kit_id = uuid4(), uuid4()
+    uploaded, removed = _patch_storage(monkeypatch)
+    first = f"{user_id}/brand-kits/{kit_id}/first.png"
+    asset_repo = _FakeAssetRepo(existing={"storage_path": first}, races=1)
+
+    await _service(_FakeKitRepo(_kit_row(kit_id, user_id)), asset_repo, user_id).put_logo(
+        kit_id, LogoKind.PRIMARY, _upload(_png_bytes())
+    )
+
+    assert removed == ["racer-0.png"]
+    assert asset_repo.existing is not None
+    assert asset_repo.existing["storage_path"] == uploaded[0]
+
+
+async def test_delete_logo_removes_the_path_of_the_row_it_deleted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user_id, kit_id = uuid4(), uuid4()
+    _uploaded, removed = _patch_storage(monkeypatch)
+    current = f"{user_id}/brand-kits/{kit_id}/current.png"
+    asset_repo = _FakeAssetRepo(existing={"storage_path": current})
+
+    await _service(_FakeKitRepo(_kit_row(kit_id, user_id)), asset_repo, user_id).delete_logo(
+        kit_id, LogoKind.PRIMARY
+    )
+
+    assert asset_repo.calls == ["asset.delete"]
+    assert removed == [current]
+
+
+async def test_kit_read_survives_a_storage_outage(monkeypatch: pytest.MonkeyPatch) -> None:
+    user_id, kit_id = uuid4(), uuid4()
+    path = f"{user_id}/brand-kits/{kit_id}/logo.png"
+    asset_repo = _FakeAssetRepo(
+        existing={
+            "id": str(uuid4()),
+            "brand_kit_id": str(kit_id),
+            "kind": "primary",
+            "storage_path": path,
+            "mime_type": "image/png",
+            "width": 10,
+            "height": 10,
+        }
+    )
+
+    async def _down(*_a: Any, **_kw: Any) -> dict[str, tuple[str, datetime]]:
+        raise RuntimeError("storage down")
+
+    monkeypatch.setattr(signing, "signed_urls", _down)
+    kit = await _service(_FakeKitRepo(_kit_row(kit_id, user_id)), asset_repo, user_id).get(kit_id)
+    assert kit.id == kit_id
+    assert kit.logos == []
+
+
+async def test_kit_read_skips_only_the_logo_that_cannot_be_signed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user_id, kit_id = uuid4(), uuid4()
+    good = f"{user_id}/brand-kits/{kit_id}/good.png"
+    rows = [
+        {
+            "id": "a",
+            "brand_kit_id": str(kit_id),
+            "kind": "primary",
+            "storage_path": good,
+            "mime_type": "image/png",
+            "width": 10,
+            "height": 10,
+        },
+        {
+            "id": "b",
+            "brand_kit_id": str(kit_id),
+            "kind": "light",
+            "storage_path": f"{user_id}/brand-kits/{kit_id}/missing.png",
+            "mime_type": "image/png",
+            "width": 10,
+            "height": 10,
+        },
+        {
+            "id": "c",
+            "brand_kit_id": str(kit_id),
+            "kind": "icon",
+            "storage_path": "not-a-uuid/x.png",
+            "mime_type": "image/png",
+            "width": 10,
+            "height": 10,
+        },
+    ]
+    asset_repo = _FakeAssetRepo()
+
+    async def _list(_ids: list[UUID]) -> list[dict[str, Any]]:
+        return rows
+
+    asset_repo.list_for_kits = _list  # type: ignore[method-assign]
+    signed_paths: list[list[str]] = []
+
+    async def _sign_some(
+        _s: Settings, _b: str, paths: list[str], expires_in: int = 600
+    ) -> dict[str, tuple[str, datetime]]:
+        signed_paths.append(list(paths))
+        return {good: ("https://signed.test/good", datetime.now(UTC))}
+
+    monkeypatch.setattr(signing, "signed_urls", _sign_some)
+    kit = await _service(_FakeKitRepo(_kit_row(kit_id, user_id)), asset_repo, user_id).get(kit_id)
+
+    assert [logo.kind for logo in kit.logos] == [LogoKind.PRIMARY]
+    assert signed_paths == [[good, f"{user_id}/brand-kits/{kit_id}/missing.png"]]

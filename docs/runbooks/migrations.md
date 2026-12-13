@@ -112,3 +112,27 @@ enforced for new rows). Repair the rows, then re-run it.
 At the 20-kit limit, an insert that collides with one of the user's existing kits (same id, or
 same name ignoring case) is let through the limit trigger, so a PostgREST merge-upsert of an
 existing kit still works; it updates the row or fails with `23505`, never adding a 21st kit.
+
+## Brand logo cutover (feature 009)
+
+`20261212003000_brand_assets_api_only_writes.sql` removes the signed-in user's write access to
+the `brand-assets` bucket. After it, only the API writes there, through the service role, and
+only files that passed the image sanitizer.
+
+1. **Deploy the API first, then the migration.** The feature 009 API removes files with the
+   service role, which works under both policies. The feature 008 API cleared kit folders with
+   the user's token, so running the migration first breaks its kit delete. Once the migration is
+   applied, don't roll the API back below feature 009.
+2. **The migration refuses to apply while user-uploaded files exist.** Before feature 009 a
+   signed-in user could upload to their own `brand-assets` prefix directly, bypassing the
+   sanitizer. Such files record an owner; service-role uploads don't. Find them:
+
+   ```sql
+   select name, owner, owner_id, created_at from storage.objects
+   where bucket_id = 'brand-assets' and (owner is not null or owner_id is not null);
+   ```
+
+   The logo API returned 501 until feature 009 and no screen uploaded logos, so these should be
+   test files. Delete them through the Storage API with the service role (not with SQL, which
+   leaves the stored bytes behind), along with any `brand_assets` rows that point at them, then
+   re-run the migration.

@@ -15,16 +15,26 @@ pytestmark = pytest.mark.anyio
 
 
 class _FakeAssetBuilder:
-    def __init__(self, response_data: list[dict[str, Any]] | None = None) -> None:
+    def __init__(
+        self,
+        response_data: list[dict[str, Any]] | None = None,
+        *,
+        error: Exception | None = None,
+    ) -> None:
         self._response_data = response_data if response_data is not None else []
+        self._error = error
         self.calls: list[tuple[str, Any]] = []
 
     def select(self, *args: Any) -> _FakeAssetBuilder:
         self.calls.append(("select", args))
         return self
 
-    def upsert(self, payload: dict[str, Any], *, on_conflict: str) -> _FakeAssetBuilder:
-        self.calls.append(("upsert", (payload, on_conflict)))
+    def insert(self, payload: dict[str, Any]) -> _FakeAssetBuilder:
+        self.calls.append(("insert", payload))
+        return self
+
+    def update(self, payload: dict[str, Any]) -> _FakeAssetBuilder:
+        self.calls.append(("update", payload))
         return self
 
     def delete(self) -> _FakeAssetBuilder:
@@ -40,6 +50,8 @@ class _FakeAssetBuilder:
         return self
 
     async def execute(self) -> Any:
+        if self._error is not None:
+            raise self._error
         return SimpleNamespace(data=self._response_data)
 
 
@@ -59,45 +71,68 @@ async def test_list_for_kits_empty_returns_empty_without_query() -> None:
     assert builder.calls == []
 
 
-async def test_upsert_sets_authenticated_user_id_and_conflict_target() -> None:
-    uid = uuid4()
-    kit_id = uuid4()
+_FIELDS: dict[str, Any] = {
+    "kind": LogoKind.PRIMARY,
+    "mime_type": "image/png",
+    "width": 512,
+    "height": 256,
+    "byte_size": 1024,
+}
+
+
+async def test_insert_sets_authenticated_user_id() -> None:
+    uid, kit_id = uuid4(), uuid4()
     path = f"{uid}/brand-kits/{kit_id}/{uuid4()}.png"
-    row = {
-        "id": str(uuid4()),
-        "user_id": str(uid),
-        "brand_kit_id": str(kit_id),
-        "kind": "primary",
-        "storage_path": path,
-        "mime_type": "image/png",
-        "width": 512,
-        "height": 256,
-        "byte_size": 1024,
-    }
-    builder = _FakeAssetBuilder(response_data=[row])
+    builder = _FakeAssetBuilder(response_data=[{"id": "x"}])
     repo = BrandAssetRepo(_FakeUserDb(builder), uid)  # type: ignore[arg-type]
 
-    result = await repo.upsert(
-        kit_id=kit_id,
-        kind=LogoKind.PRIMARY,
-        storage_path=path,
-        mime_type="image/png",
-        width=512,
-        height=256,
-        byte_size=1024,
+    assert await repo.insert(kit_id=kit_id, storage_path=path, **_FIELDS) is True
+    payload = dict(builder.calls)["insert"]
+    assert payload["user_id"] == str(uid)
+    assert payload["brand_kit_id"] == str(kit_id)
+    assert payload["kind"] == "primary"
+    assert payload["storage_path"] == path
+
+
+async def test_insert_reports_a_taken_slot_and_raises_other_errors() -> None:
+    from postgrest.exceptions import APIError
+
+    uid, kit_id = uuid4(), uuid4()
+    taken = APIError({"code": "23505", "message": "duplicate key"})
+    repo = BrandAssetRepo(_FakeUserDb(_FakeAssetBuilder(error=taken)), uid)  # type: ignore[arg-type]
+    assert await repo.insert(kit_id=kit_id, storage_path="p", **_FIELDS) is False
+
+    fk = APIError({"code": "23503", "message": "fk"})
+    repo = BrandAssetRepo(_FakeUserDb(_FakeAssetBuilder(error=fk)), uid)  # type: ignore[arg-type]
+    with pytest.raises(APIError):
+        await repo.insert(kit_id=kit_id, storage_path="p", **_FIELDS)
+
+
+async def test_replace_is_a_compare_and_swap_on_the_expected_path() -> None:
+    uid, kit_id = uuid4(), uuid4()
+    builder = _FakeAssetBuilder(response_data=[{"id": "x"}])
+    repo = BrandAssetRepo(_FakeUserDb(builder), uid)  # type: ignore[arg-type]
+
+    swapped = await repo.replace(
+        kit_id=kit_id, expected_path="old.png", storage_path="new.png", **_FIELDS
     )
-    assert result == row
-    upsert_payload, conflict = dict(builder.calls)["upsert"]
-    assert upsert_payload["user_id"] == str(uid)
-    assert upsert_payload["brand_kit_id"] == str(kit_id)
-    assert upsert_payload["kind"] == "primary"
-    assert conflict == "brand_kit_id,kind"
+    assert swapped is True
+    assert ("eq", ("storage_path", "old.png")) in builder.calls
+    assert ("eq", ("brand_kit_id", str(kit_id))) in builder.calls
+
+    lost = BrandAssetRepo(_FakeUserDb(_FakeAssetBuilder(response_data=[])), uid)  # type: ignore[arg-type]
+    assert (
+        await lost.replace(kit_id=kit_id, expected_path="old.png", storage_path="n", **_FIELDS)
+        is False
+    )
 
 
 async def test_get_and_delete_asset() -> None:
     uid = uuid4()
     kit_id = uuid4()
-    builder = _FakeAssetBuilder(response_data=[{"id": str(uuid4()), "kind": "icon"}])
+    builder = _FakeAssetBuilder(
+        response_data=[{"id": str(uuid4()), "kind": "icon", "storage_path": "deleted.png"}]
+    )
     repo = BrandAssetRepo(_FakeUserDb(builder), uid)  # type: ignore[arg-type]
 
     row = await repo.get(kit_id, LogoKind.ICON)
@@ -105,6 +140,6 @@ async def test_get_and_delete_asset() -> None:
     assert ("eq", ("brand_kit_id", str(kit_id))) in builder.calls
     assert ("eq", ("kind", "icon")) in builder.calls
 
-    assert await repo.delete(kit_id, LogoKind.ICON) is True
+    assert await repo.delete(kit_id, LogoKind.ICON) == "deleted.png"
     empty_repo = BrandAssetRepo(_FakeUserDb(_FakeAssetBuilder(response_data=[])), uid)  # type: ignore[arg-type]
-    assert await empty_repo.delete(kit_id, LogoKind.ICON) is False
+    assert await empty_repo.delete(kit_id, LogoKind.ICON) is None

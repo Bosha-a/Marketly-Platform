@@ -67,6 +67,9 @@ export interface paths {
         /**
          * Put Brand Kit Logo
          * @description Upload or replace a Brand Kit logo asset.
+         *
+         *     The multipart body is read here, after authentication and the ownership check: a body
+         *     parameter would make FastAPI parse (and spool) the upload before either runs.
          */
         put: operations["put_brand_kit_logo_api_v1_brand_kits__brand_kit_id__logos__logo_kind__put"];
         post?: never;
@@ -356,14 +359,6 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** Body_put_brand_kit_logo_api_v1_brand_kits__brand_kit_id__logos__logo_kind__put */
-        Body_put_brand_kit_logo_api_v1_brand_kits__brand_kit_id__logos__logo_kind__put: {
-            /**
-             * File
-             * Format: binary
-             */
-            file: string;
-        };
         /**
          * BrandKitCreate
          * @description Payload to create a Brand Kit.
@@ -1215,7 +1210,13 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "multipart/form-data": components["schemas"]["Body_put_brand_kit_logo_api_v1_brand_kits__brand_kit_id__logos__logo_kind__put"];
+                "multipart/form-data": {
+                    /**
+                     * File
+                     * Format: binary
+                     */
+                    file: string;
+                };
             };
         };
         responses: {

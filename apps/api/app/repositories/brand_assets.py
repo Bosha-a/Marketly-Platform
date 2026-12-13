@@ -6,8 +6,12 @@ from collections.abc import Sequence
 from typing import Any, cast
 from uuid import UUID
 
+from postgrest.exceptions import APIError as PostgrestAPIError
+
 from app.db.user_db import UserDb
 from app.schemas.brand_kits import LogoKind
+
+_UNIQUE_VIOLATION = "23505"
 
 
 class BrandAssetRepo:
@@ -41,7 +45,7 @@ class BrandAssetRepo:
         rows = cast(list[dict[str, Any]], resp.data)
         return rows[0] if rows else None
 
-    async def upsert(
+    def _payload(
         self,
         *,
         kit_id: UUID,
@@ -52,8 +56,7 @@ class BrandAssetRepo:
         height: int,
         byte_size: int,
     ) -> dict[str, Any]:
-        """Insert or replace the asset row for ``(kit_id, kind)``."""
-        payload = {
+        return {
             "user_id": str(self._user_id),
             "brand_kit_id": str(kit_id),
             "kind": kind.value,
@@ -63,16 +66,80 @@ class BrandAssetRepo:
             "height": height,
             "byte_size": byte_size,
         }
+
+    async def insert(
+        self,
+        *,
+        kit_id: UUID,
+        kind: LogoKind,
+        storage_path: str,
+        mime_type: str,
+        width: int,
+        height: int,
+        byte_size: int,
+    ) -> bool:
+        """Insert the row for an empty ``(kit_id, kind)`` slot.
+
+        Returns False when another request filled the slot first (unique violation on
+        ``(brand_kit_id, kind)``); every other error propagates.
+        """
+        payload = self._payload(
+            kit_id=kit_id,
+            kind=kind,
+            storage_path=storage_path,
+            mime_type=mime_type,
+            width=width,
+            height=height,
+            byte_size=byte_size,
+        )
+        try:
+            await self._db.table("brand_assets").insert(payload).execute()
+        except PostgrestAPIError as exc:
+            if exc.code == _UNIQUE_VIOLATION:
+                return False
+            raise
+        return True
+
+    async def replace(
+        self,
+        *,
+        kit_id: UUID,
+        kind: LogoKind,
+        expected_path: str,
+        storage_path: str,
+        mime_type: str,
+        width: int,
+        height: int,
+        byte_size: int,
+    ) -> bool:
+        """Point the ``(kit_id, kind)`` slot at a new file, only if it still names
+        ``expected_path`` (compare-and-swap).
+
+        Returns True when this call displaced exactly ``expected_path``, so the caller may
+        remove that file; False when the slot changed in between.
+        """
+        payload = self._payload(
+            kit_id=kit_id,
+            kind=kind,
+            storage_path=storage_path,
+            mime_type=mime_type,
+            width=width,
+            height=height,
+            byte_size=byte_size,
+        )
         resp = await (
             self._db.table("brand_assets")
-            .upsert(payload, on_conflict="brand_kit_id,kind")
+            .update(payload)
+            .eq("brand_kit_id", str(kit_id))
+            .eq("kind", kind.value)
+            .eq("storage_path", expected_path)
             .execute()
         )
-        rows = cast(list[dict[str, Any]], resp.data)
-        return rows[0]
+        return bool(cast(list[dict[str, Any]], resp.data))
 
-    async def delete(self, kit_id: UUID, kind: LogoKind) -> bool:
-        """Delete the asset row for ``(kit_id, kind)`` and return True if removed."""
+    async def delete(self, kit_id: UUID, kind: LogoKind) -> str | None:
+        """Delete the ``(kit_id, kind)`` row and return the storage path of the row actually
+        deleted, or None if there was none."""
         resp = await (
             self._db.table("brand_assets")
             .delete()
@@ -81,4 +148,4 @@ class BrandAssetRepo:
             .execute()
         )
         rows = cast(list[dict[str, Any]], resp.data)
-        return bool(rows)
+        return str(rows[0]["storage_path"]) if rows else None

@@ -194,3 +194,14 @@ def test_sanitize_does_not_touch_warning_filters() -> None:
     before = list(warnings.filters)
     sanitize(_encode_image("PNG", size=(4096, 10)))
     assert warnings.filters == before
+
+
+def test_jpeg_comment_is_not_carried_over() -> None:
+    """Pillow's JPEG encoder writes ``info["comment"]`` back as a COM segment."""
+    buf = io.BytesIO()
+    Image.new("RGB", (20, 10)).save(buf, format="JPEG", comment=b"taken at 37N secret-spot")
+
+    out = sanitize(buf.getvalue())
+
+    assert b"secret-spot" not in out.data
+    assert "comment" not in Image.open(io.BytesIO(out.data)).info
