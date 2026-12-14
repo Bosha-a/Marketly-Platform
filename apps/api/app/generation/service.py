@@ -19,10 +19,19 @@ from app.errors import (
     BRAND_KIT_LOGO_MISSING_MESSAGE,
     GENERATION_NOT_CANCELABLE,
     GENERATION_NOT_CANCELABLE_MESSAGE,
+    IDEMPOTENCY_KEY_REUSED,
+    IDEMPOTENCY_KEY_REUSED_MESSAGE,
+    INTERNAL_ERROR,
+    INTERNAL_ERROR_MESSAGE,
+    RATE_LIMITED_CONCURRENT,
+    RATE_LIMITED_CONCURRENT_MESSAGE,
+    RATE_LIMITED_PER_MINUTE,
     VALIDATION_FAILED,
     ApiError,
     not_found,
+    rate_limited_per_minute_message,
 )
+from app.generation.idempotency import GENERATION_CREATE_SCOPE, request_hash_for
 from app.generation.runner import (
     JobRunner,
     UserGeneratedStorage,
@@ -109,10 +118,8 @@ class GenerationService:
         self,
         req: GenerationCreate,
         idem_key: str | None = None,
-    ) -> GenerationOut:
-        """Validate preconditions, insert a queued row, and submit the background job."""
-        _ = idem_key  # Persisted from feature 012 onward (research R12).
-
+    ) -> tuple[GenerationOut, bool]:
+        """Validate preconditions, admit via ``start_generation``, and submit the job."""
         if req.logo_overlay is not None and req.output != "caption_and_image":
             raise ApiError(
                 status=422,
@@ -120,6 +127,18 @@ class GenerationService:
                 message="A logo overlay needs an image. Choose caption and image, or turn it off.",
                 details={"fields": {"logo_overlay": "requires_image"}},
             )
+
+        request_hash = request_hash_for(GENERATION_CREATE_SCOPE, req)
+        if idem_key is not None:
+            existing = await self._repo.find_by_key(idem_key)
+            if existing is not None:
+                if existing.get("request_hash") == request_hash:
+                    return _to_out(existing), True
+                raise ApiError(
+                    status=409,
+                    code=IDEMPOTENCY_KEY_REUSED,
+                    message=IDEMPOTENCY_KEY_REUSED_MESSAGE,
+                )
 
         remaining_s = (self._user.expires_at - datetime.now(UTC)).total_seconds()
         if remaining_s < MIN_TOKEN_LIFETIME_S:
@@ -149,7 +168,7 @@ class GenerationService:
                 )
         stored_key = await self._credentials.get_key_for_job(self._user.id, selection.provider)
 
-        row = await self._repo.insert(
+        result = await self._repo.start(
             {
                 "id": str(uuid4()),
                 "brand_kit_id": str(req.brand_kit_id),
@@ -167,20 +186,52 @@ class GenerationService:
                     req.logo_overlay.model_dump(mode="json") if req.logo_overlay else None
                 ),
                 "prompt_version": PROMPT_VERSION,
-                "status": "queued",
-                "stage": None,
-                "idempotency_key": None,
-                "request_hash": None,
-            }
+            },
+            idem_key,
+            request_hash,
         )
 
+        if result.outcome == "replayed" and result.row is not None:
+            return _to_out(result.row), True
+
+        if result.outcome == "key_reused":
+            raise ApiError(
+                status=409,
+                code=IDEMPOTENCY_KEY_REUSED,
+                message=IDEMPOTENCY_KEY_REUSED_MESSAGE,
+            )
+
+        if result.outcome == "rate_limited.per_minute":
+            delay = result.retry_after_s if result.retry_after_s is not None else 60
+            raise ApiError(
+                status=429,
+                code=RATE_LIMITED_PER_MINUTE,
+                message=rate_limited_per_minute_message(delay),
+                details={"retry_after_s": delay},
+                headers={"Retry-After": str(delay)},
+            )
+
+        if result.outcome == "rate_limited.concurrent":
+            delay = result.retry_after_s if result.retry_after_s is not None else 10
+            raise ApiError(
+                status=429,
+                code=RATE_LIMITED_CONCURRENT,
+                message=RATE_LIMITED_CONCURRENT_MESSAGE,
+                details={"retry_after_s": delay},
+                headers={"Retry-After": str(delay)},
+            )
+
+        if result.outcome != "created" or result.row is None:
+            raise ApiError(status=500, code=INTERNAL_ERROR, message=INTERNAL_ERROR_MESSAGE)
+
+        row = result.row
         adapter = self._adapter_factory(selection.provider, settings=self._settings)
         gen_id = UUID(str(row["id"]))
         self._job_runner.submit(
             gen_id,
             self._execute_job(row, stored_key, adapter),
         )
-        return _to_out(row)
+        return _to_out(row), False
 
     async def _execute_job(
         self,

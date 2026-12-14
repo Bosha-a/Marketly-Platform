@@ -169,7 +169,7 @@ def create_app(
             "Idempotency-Key",
             "X-Request-ID",
         ],
-        expose_headers=["X-Request-ID", "Retry-After"],
+        expose_headers=["X-Request-ID", "Retry-After", "Idempotent-Replayed"],
         max_age=600,
     )
     # Added after CORSMiddleware so RequestIdMiddleware runs outermost (including preflight).

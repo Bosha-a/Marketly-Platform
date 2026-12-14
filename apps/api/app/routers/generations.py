@@ -31,8 +31,10 @@ async def create_generation(
     idem_key: Annotated[str | None, Depends(idempotency_key)] = None,
 ) -> GenerationOut:
     """Start an asynchronous post generation job."""
-    created = await service.start(payload, idem_key)
+    created, replayed = await service.start(payload, idem_key)
     response.headers["Location"] = f"/api/v1/generations/{created.id}"
+    if replayed:
+        response.headers["Idempotent-Replayed"] = "true"
     return created
 
 
