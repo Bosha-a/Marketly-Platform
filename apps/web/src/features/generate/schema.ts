@@ -4,6 +4,8 @@ export const PLATFORMS = ["facebook", "instagram", "linkedin"] as const;
 export const PROVIDERS = ["gemini", "openai"] as const;
 export const GOALS = ["awareness", "promotion", "engagement", "announcement"] as const;
 export const OUTPUTS = ["caption", "caption_and_image"] as const;
+export const LOGO_KINDS = ["primary", "light", "icon"] as const;
+export const LOGO_CORNERS = ["top_left", "top_right", "bottom_left", "bottom_right"] as const;
 
 export const generateFormSchema = z
   .object({
@@ -24,7 +26,10 @@ export const generateFormSchema = z
       .optional(),
     include_hashtags: z.boolean(),
     output: z.enum(OUTPUTS, { error: "Choose an output." }),
-    logo_overlay: z.null().optional(),
+    logo_overlay: z
+      .object({ logo: z.enum(LOGO_KINDS), position: z.enum(LOGO_CORNERS) })
+      .nullable()
+      .optional(),
   })
   .superRefine((val, ctx) => {
     if (val.output === "caption_and_image" && !val.image_model) {
@@ -32,6 +37,13 @@ export const generateFormSchema = z
         code: "custom",
         path: ["image_model"],
         message: "Choose an image model.",
+      });
+    }
+    if (val.output === "caption" && val.logo_overlay) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["logo_overlay"],
+        message: "A logo needs an image. Choose caption and image, or turn the logo off.",
       });
     }
   });

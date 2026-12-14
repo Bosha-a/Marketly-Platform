@@ -10,6 +10,7 @@ import {
   withSuppressAuthRedirect,
 } from "@/lib/api";
 
+import { LOGO_MISSING_CODE, LogoOverlayPicker } from "./LogoOverlayPicker";
 import { ModelPicker } from "./ModelPicker";
 import { getNextStep } from "./nextSteps";
 import { GOALS, OUTPUTS, PLATFORMS, generateFormSchema } from "./schema";
@@ -18,6 +19,7 @@ type BrandKitOut = components["schemas"]["BrandKitOut"];
 type CredentialStatus = components["schemas"]["CredentialStatus"];
 type GenerationCreate = components["schemas"]["GenerationCreate"];
 type GenerationOut = components["schemas"]["GenerationOut"];
+type LogoOverlay = components["schemas"]["LogoOverlay"];
 type ModelsOut = components["schemas"]["ModelsOut"];
 type Platform = components["schemas"]["Platform"];
 type Provider = components["schemas"]["Provider"];
@@ -83,6 +85,7 @@ export function GenerateForm({
   const [callToAction, setCallToAction] = useState("");
   const [includeHashtags, setIncludeHashtags] = useState(true);
   const [output, setOutput] = useState<(typeof OUTPUTS)[number]>("caption_and_image");
+  const [logoOverlay, setLogoOverlay] = useState<LogoOverlay | null>(null);
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<ApiError["error"] | null>(null);
@@ -124,7 +127,14 @@ export function GenerateForm({
     setOutput(nextOutput);
     if (nextOutput === "caption") {
       setImageModel("");
+      setLogoOverlay(null);
     }
+  }
+
+  function handleBrandKitChange(nextKitId: string) {
+    setBrandKitId(nextKitId);
+    // Each kit has its own logos, so a choice made for one kit doesn't carry over.
+    setLogoOverlay(null);
   }
 
   async function postWithRetryOnce(
@@ -176,7 +186,7 @@ export function GenerateForm({
       call_to_action: callToAction.trim() === "" ? null : callToAction.trim(),
       include_hashtags: includeHashtags,
       output,
-      logo_overlay: null,
+      logo_overlay: output === "caption" ? null : logoOverlay,
     });
 
     if (!parsed.success) {
@@ -202,7 +212,7 @@ export function GenerateForm({
       call_to_action: parsed.data.call_to_action ?? null,
       include_hashtags: parsed.data.include_hashtags,
       output: parsed.data.output,
-      logo_overlay: null,
+      logo_overlay: parsed.data.output === "caption" ? null : (parsed.data.logo_overlay ?? null),
     };
 
     const idempotencyKey = crypto.randomUUID();
@@ -258,7 +268,7 @@ export function GenerateForm({
         <select
           id="generate-brand-kit"
           value={brandKitId}
-          onChange={(e) => setBrandKitId(e.target.value)}
+          onChange={(e) => handleBrandKitChange(e.target.value)}
         >
           <option value="">Choose a Brand Kit</option>
           {brandKits.map((kit) => (
@@ -301,6 +311,14 @@ export function GenerateForm({
           ))}
         </select>
       </div>
+
+      <LogoOverlayPicker
+        brandKit={brandKits.find((kit) => kit.id === brandKitId) ?? null}
+        output={output}
+        value={logoOverlay}
+        onChange={setLogoOverlay}
+        error={submitError}
+      />
 
       <ModelPicker
         models={models}
@@ -367,7 +385,7 @@ export function GenerateForm({
         </label>
       </div>
 
-      {submitError && (
+      {submitError && submitError.code !== LOGO_MISSING_CODE && (
         <div role="alert">
           <p>{submitError.message}</p>
           {nextStep && (

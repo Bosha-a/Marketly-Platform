@@ -412,4 +412,124 @@ describe("GenerateForm", () => {
     });
     expect(postMock).toHaveBeenCalledTimes(1);
   });
+
+  describe("logo overlay (feature 011)", () => {
+    const KIT_WITH_LOGO: BrandKitOut = {
+      ...KIT_1,
+      id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      name: "Bakery Brand",
+      logos: [
+        {
+          kind: "primary",
+          url: "https://example.test/primary.png",
+          expires_at: "2026-12-14T11:00:00Z",
+          mime_type: "image/png",
+          width: 200,
+          height: 200,
+        } as BrandKitOut["logos"][number],
+      ],
+    };
+
+    function renderWithLogoKit(postMock: GenerateFormApiClient["POST"]) {
+      render(
+        <GenerateForm
+          brandKits={[KIT_1, KIT_WITH_LOGO]}
+          credentials={GEMINI_ONLY_VALID}
+          models={MODELS}
+          client={{ POST: postMock }}
+          onSubmitted={vi.fn()}
+        />,
+      );
+      fireEvent.change(screen.getByLabelText(/brand kit/i), {
+        target: { value: KIT_WITH_LOGO.id },
+      });
+      fireEvent.change(screen.getByLabelText(/platform/i), { target: { value: "instagram" } });
+      fireEvent.change(screen.getByLabelText(/^provider$/i), { target: { value: "gemini" } });
+      fireEvent.change(screen.getByLabelText(/text model/i), {
+        target: { value: "fake-text-gemini" },
+      });
+      fireEvent.change(screen.getByLabelText(/image model/i), {
+        target: { value: "fake-image-gemini" },
+      });
+      fireEvent.change(screen.getByLabelText(/brief/i), {
+        target: { value: "Autumn pastry boxes are back this weekend." },
+      });
+    }
+
+    function postedBody(postMock: ReturnType<typeof vi.fn>): Record<string, unknown> {
+      const init = postMock.mock.calls[0]?.[1] as { body?: Record<string, unknown> };
+      return init.body ?? {};
+    }
+
+    function created() {
+      return { data: makeCreatedGeneration(), response: new Response(null, { status: 202 }) };
+    }
+
+    it("posts logo_overlay null when the picker stays off", async () => {
+      const postMock = vi.fn<GenerateFormApiClient["POST"]>().mockResolvedValueOnce(created());
+      renderWithLogoKit(postMock);
+
+      fireEvent.click(screen.getByRole("button", { name: /generate/i }));
+      await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
+      expect(postedBody(postMock).logo_overlay).toBeNull();
+    });
+
+    it("posts the chosen logo and corner when the picker is on", async () => {
+      const postMock = vi.fn<GenerateFormApiClient["POST"]>().mockResolvedValueOnce(created());
+      renderWithLogoKit(postMock);
+
+      fireEvent.click(screen.getByRole("checkbox", { name: /add a logo/i }));
+      fireEvent.click(screen.getByRole("radio", { name: /top left/i }));
+      fireEvent.click(screen.getByRole("button", { name: /generate/i }));
+
+      await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
+      expect(postedBody(postMock).logo_overlay).toEqual({ logo: "primary", position: "top_left" });
+    });
+
+    it("clears the overlay when output switches to caption only", async () => {
+      const postMock = vi.fn<GenerateFormApiClient["POST"]>().mockResolvedValueOnce(created());
+      renderWithLogoKit(postMock);
+
+      fireEvent.click(screen.getByRole("checkbox", { name: /add a logo/i }));
+      fireEvent.change(screen.getByLabelText(/^output$/i), { target: { value: "caption" } });
+      expect(screen.queryByRole("checkbox", { name: /add a logo/i })).not.toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText(/^output$/i), {
+        target: { value: "caption_and_image" },
+      });
+      expect(screen.getByRole("checkbox", { name: /add a logo/i })).not.toBeChecked();
+      fireEvent.change(screen.getByLabelText(/^output$/i), { target: { value: "caption" } });
+      fireEvent.click(screen.getByRole("button", { name: /generate/i }));
+
+      await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
+      expect(postedBody(postMock).logo_overlay).toBeNull();
+    });
+
+    it("shows brand_kit.logo_missing once, next to the picker, with a link to the kit", async () => {
+      const message =
+        "This Brand Kit doesn't have the selected logo. Upload it or choose another logo.";
+      const postMock = vi.fn<GenerateFormApiClient["POST"]>().mockResolvedValueOnce({
+        error: {
+          error: {
+            code: "brand_kit.logo_missing",
+            message,
+            details: { logo: "primary" },
+            request_id: "77777777-7777-7777-7777-777777777777",
+          },
+        },
+        response: new Response(null, { status: 422 }),
+      });
+      renderWithLogoKit(postMock);
+
+      fireEvent.click(screen.getByRole("checkbox", { name: /add a logo/i }));
+      fireEvent.click(screen.getByRole("button", { name: /generate/i }));
+
+      await waitFor(() => expect(screen.getAllByText(message, { exact: false })).toHaveLength(1));
+      expect(screen.getByRole("link", { name: /manage logos/i })).toHaveAttribute(
+        "href",
+        `/brand-kits/${KIT_WITH_LOGO.id}`,
+      );
+      expect(screen.getByRole("checkbox", { name: /add a logo/i })).toBeChecked();
+    });
+  });
 });
+
