@@ -2,7 +2,7 @@
 begin;
 \ir _support/helpers.psql
 
-select plan(29);
+select plan(32);
 
 select pg_temp.create_user('sg-a@example.test') as user_a \gset
 select pg_temp.create_user('sg-b@example.test') as user_b \gset
@@ -506,6 +506,45 @@ select pg_temp.authenticate_as(:'user_c'::uuid);
 select ok(
   (select count(*) from public.generations where user_id = :'user_c'::uuid and created_at > now() - interval '60 seconds') = 10,
   'refused calls do not add rows to the 60s window'
+);
+
+-- Deleting counted rows must not reopen the limits.
+with del as (
+  delete from public.generations
+  where user_id = :'user_c'::uuid and created_at > now() - interval '60 seconds'
+  returning 1
+)
+select is(
+  (select count(*)::int from del),
+  0,
+  'rows created in the last 60s cannot be deleted by their owner'
+);
+select is(
+  (public.start_generation(pg_temp.base_row(gen_random_uuid()) || jsonb_build_object('brand_kit_id', :'kit_c'::uuid), null, repeat('e', 64)))->>'outcome',
+  'rate_limited.per_minute',
+  'after a delete attempt the per-minute limit still refuses'
+);
+
+select pg_temp.reset_role();
+select gen_random_uuid() as gen_old_done \gset
+insert into public.generations (
+  id, user_id, brand_kit_id, brand_kit_snapshot, platform, provider, text_model, image_model,
+  brief, goal, include_hashtags, output, prompt_version, status, created_at, finished_at
+)
+values (
+  :'gen_old_done'::uuid, :'user_c'::uuid, :'kit_c'::uuid, '{"id":"k","name":"Old"}'::jsonb,
+  'instagram', 'gemini', 'gemini-3.5-flash-lite', null,
+  'An old finished generation that may be deleted.', 'awareness', true, 'caption', 'v1',
+  'failed', now() - interval '2 minutes', now() - interval '2 minutes'
+);
+select pg_temp.authenticate_as(:'user_c'::uuid);
+with del as (
+  delete from public.generations where id = :'gen_old_done'::uuid returning 1
+)
+select is(
+  (select count(*)::int from del),
+  1,
+  'a finished generation older than 60s can still be deleted by its owner'
 );
 
 select * from finish();

@@ -10,6 +10,21 @@ create index generations_active_user_idx
   on public.generations (user_id, created_at)
   where status in ('queued', 'running');
 
+-- start_generation counts the user's own rows for both limits, so a user must not be able to
+-- delete rows that are still counted: active rows (concurrent limit) and rows created in the
+-- last 60 seconds (per-minute limit). Cascades from auth.users deletion bypass RLS.
+drop policy generations_delete_own on public.generations;
+
+create policy generations_delete_own
+  on public.generations
+  for delete
+  to authenticated
+  using (
+    (select auth.uid()) = user_id
+    and status not in ('queued', 'running')
+    and created_at <= now() - interval '60 seconds'
+  );
+
 create or replace function public.start_generation(
   p_row jsonb,
   p_idempotency_key text,

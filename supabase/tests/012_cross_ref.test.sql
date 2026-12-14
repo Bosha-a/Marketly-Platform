@@ -18,7 +18,8 @@ values (:'kit_a'::uuid, :'user_a'::uuid, 'XRef Kit A', '[{"hex":"#111111","role"
 
 insert into public.generations (
   id, user_id, brand_kit_id, brand_kit_snapshot, platform, provider,
-  text_model, brief, goal, include_hashtags, output, prompt_version
+  text_model, brief, goal, include_hashtags, output, prompt_version,
+  status, created_at, finished_at
 )
 values (
   :'gen_a'::uuid,
@@ -26,7 +27,9 @@ values (
   :'kit_a'::uuid,
   '{"id":"00000000-0000-0000-0000-000000000001","name":"XRef Kit A"}'::jsonb,
   'instagram', 'gemini', 'gemini-3.5-flash-lite',
-  'Cross-tenant test brief for user A.', 'awareness', true, 'caption', 'v1'
+  'Cross-tenant test brief for user A.', 'awareness', true, 'caption', 'v1',
+  -- Finished and older than 60 s, so its owner may delete it (feature 012 delete policy).
+  'succeeded', now() - interval '2 minutes', now() - interval '2 minutes'
 );
 
 insert into public.content_items (
