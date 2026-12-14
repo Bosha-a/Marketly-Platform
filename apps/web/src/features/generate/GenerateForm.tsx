@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { ApiError, components } from "@marketly/api-client";
 
 import {
@@ -44,6 +44,11 @@ export interface GenerateFormProps {
   refreshToken?: () => Promise<string | null>;
   onSubmitted: (generation: GenerationOut) => void;
 }
+
+const RATE_LIMIT_CODES: ReadonlySet<string> = new Set([
+  "rate_limited.per_minute",
+  "rate_limited.concurrent",
+]);
 
 const PLATFORM_LABELS: Record<Platform, string> = {
   facebook: "Facebook",
@@ -90,8 +95,26 @@ export function GenerateForm({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<ApiError["error"] | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [cooldownUntilMs, setCooldownUntilMs] = useState<number | null>(null);
 
   const submittingRef = useRef(false);
+
+  useEffect(() => {
+    if (cooldownUntilMs === null) {
+      return;
+    }
+    const remainingMs = Math.max(0, cooldownUntilMs - Date.now());
+    const timer = setTimeout(() => {
+      setCooldownUntilMs(null);
+      // The 429 message names a delay that has now passed; drop it so it can't mislead.
+      setSubmitError((current) =>
+        current && RATE_LIMIT_CODES.has(current.code) ? null : current,
+      );
+    }, remainingMs);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [cooldownUntilMs]);
 
   if (isLoading) {
     return <p role="status">Loading generation setup…</p>;
@@ -168,7 +191,7 @@ export function GenerateForm({
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submittingRef.current) {
+    if (submittingRef.current || cooldownUntilMs !== null) {
       return;
     }
 
@@ -239,6 +262,11 @@ export function GenerateForm({
       }
       if (result.error) {
         setSubmitError(result.error.error);
+        if (result.response.status === 429 && RATE_LIMIT_CODES.has(result.error.error.code)) {
+          const rawDelay = result.error.error.details?.retry_after_s;
+          const delayS = typeof rawDelay === "number" && rawDelay > 0 ? rawDelay : 10;
+          setCooldownUntilMs(Date.now() + delayS * 1000);
+        }
         const serverFields = result.error.error.details?.fields;
         if (serverFields && typeof serverFields === "object") {
           const mapped: Record<string, string> = {};
@@ -405,7 +433,10 @@ export function GenerateForm({
         </div>
       )}
 
-      <button type="submit" disabled={!selectionComplete || isSubmitting}>
+      <button
+        type="submit"
+        disabled={!selectionComplete || isSubmitting || cooldownUntilMs !== null}
+      >
         {isSubmitting ? "Starting…" : "Generate"}
       </button>
     </form>

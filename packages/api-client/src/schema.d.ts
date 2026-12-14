@@ -1633,7 +1633,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Optional idempotency key (8-128 chars of [A-Za-z0-9_-]). */
+                /** @description Optional idempotency key (8-128 chars of [A-Za-z0-9_-]). Repeats with the same key and body within 24 hours return the original generation. */
                 "Idempotency-Key"?: string | null;
             };
             path: {
@@ -1984,7 +1984,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Optional idempotency key (8-128 chars of [A-Za-z0-9_-]). */
+                /** @description Optional idempotency key (8-128 chars of [A-Za-z0-9_-]). Repeats with the same key and body within 24 hours return the original generation. */
                 "Idempotency-Key"?: string | null;
             };
             path?: never;

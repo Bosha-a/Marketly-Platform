@@ -96,6 +96,12 @@ export function getNextStep(
         external: false,
         canOfferSwitch: true,
       };
+    case "generation.interrupted":
+      return {
+        instruction: "This generation was interrupted. Generate again to create a new post.",
+        external: false,
+        canOfferSwitch: false,
+      };
     default:
       return {
         instruction: "Something went wrong. Please try again.",

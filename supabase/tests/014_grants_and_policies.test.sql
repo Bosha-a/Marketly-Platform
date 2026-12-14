@@ -138,7 +138,7 @@ select is_empty(
         has_function_privilege('authenticated', p.oid, 'EXECUTE')
         and (
           p.prosecdef
-          or p.proname not in ('finish_generation', 'cancel_generation')
+          or p.proname not in ('finish_generation', 'cancel_generation', 'start_generation')
         )
       )
     )

@@ -19,10 +19,19 @@ from app.errors import (
     BRAND_KIT_LOGO_MISSING_MESSAGE,
     GENERATION_NOT_CANCELABLE,
     GENERATION_NOT_CANCELABLE_MESSAGE,
+    IDEMPOTENCY_KEY_REUSED,
+    IDEMPOTENCY_KEY_REUSED_MESSAGE,
+    INTERNAL_ERROR,
+    INTERNAL_ERROR_MESSAGE,
+    RATE_LIMITED_CONCURRENT,
+    RATE_LIMITED_CONCURRENT_MESSAGE,
+    RATE_LIMITED_PER_MINUTE,
     VALIDATION_FAILED,
     ApiError,
     not_found,
+    rate_limited_per_minute_message,
 )
+from app.generation.idempotency import GENERATION_CREATE_SCOPE, request_hash_for
 from app.generation.runner import (
     JobRunner,
     UserGeneratedStorage,
@@ -81,6 +90,16 @@ def _to_out(row: dict[str, Any]) -> GenerationOut:
     )
 
 
+def _concurrent_limit_error(retry_after_s: int) -> ApiError:
+    return ApiError(
+        status=429,
+        code=RATE_LIMITED_CONCURRENT,
+        message=RATE_LIMITED_CONCURRENT_MESSAGE,
+        details={"retry_after_s": retry_after_s},
+        headers={"Retry-After": str(retry_after_s)},
+    )
+
+
 class GenerationService:
     """User-scoped orchestration for starting and polling post generation jobs."""
 
@@ -109,10 +128,8 @@ class GenerationService:
         self,
         req: GenerationCreate,
         idem_key: str | None = None,
-    ) -> GenerationOut:
-        """Validate preconditions, insert a queued row, and submit the background job."""
-        _ = idem_key  # Persisted from feature 012 onward (research R12).
-
+    ) -> tuple[GenerationOut, bool]:
+        """Validate preconditions, admit via ``start_generation``, and submit the job."""
         if req.logo_overlay is not None and req.output != "caption_and_image":
             raise ApiError(
                 status=422,
@@ -120,6 +137,21 @@ class GenerationService:
                 message="A logo overlay needs an image. Choose caption and image, or turn it off.",
                 details={"fields": {"logo_overlay": "requires_image"}},
             )
+
+        request_hash = request_hash_for(GENERATION_CREATE_SCOPE, req)
+        if idem_key is not None:
+            existing = await self._repo.find_by_key(idem_key)
+            if existing is not None:
+                if existing.get("request_hash") != request_hash:
+                    raise ApiError(
+                        status=409,
+                        code=IDEMPOTENCY_KEY_REUSED,
+                        message=IDEMPOTENCY_KEY_REUSED_MESSAGE,
+                    )
+                # An admitted but undispatched row falls through: the checks below must pass
+                # before this request may run it (see ``_replay``).
+                if not self._needs_dispatch(existing):
+                    return _to_out(existing), True
 
         remaining_s = (self._user.expires_at - datetime.now(UTC)).total_seconds()
         if remaining_s < MIN_TOKEN_LIFETIME_S:
@@ -149,37 +181,116 @@ class GenerationService:
                 )
         stored_key = await self._credentials.get_key_for_job(self._user.id, selection.provider)
 
-        row = await self._repo.insert(
-            {
-                "id": str(uuid4()),
-                "brand_kit_id": str(req.brand_kit_id),
-                "brand_kit_snapshot": kit_snapshot,
-                "platform": req.platform.value,
-                "provider": selection.provider.value,
-                "text_model": selection.text_model,
-                "image_model": selection.image_model,
-                "brief": req.brief,
-                "goal": req.goal,
-                "call_to_action": req.call_to_action,
-                "include_hashtags": req.include_hashtags,
-                "output": req.output,
-                "logo_overlay": (
-                    req.logo_overlay.model_dump(mode="json") if req.logo_overlay else None
-                ),
-                "prompt_version": PROMPT_VERSION,
-                "status": "queued",
-                "stage": None,
-                "idempotency_key": None,
-                "request_hash": None,
-            }
+        row_payload: dict[str, Any] = {
+            "id": str(uuid4()),
+            "brand_kit_id": str(req.brand_kit_id),
+            "brand_kit_snapshot": kit_snapshot,
+            "platform": req.platform.value,
+            "provider": selection.provider.value,
+            "text_model": selection.text_model,
+            "image_model": selection.image_model,
+            "brief": req.brief,
+            "goal": req.goal,
+            "call_to_action": req.call_to_action,
+            "include_hashtags": req.include_hashtags,
+            "output": req.output,
+            "logo_overlay": (
+                req.logo_overlay.model_dump(mode="json") if req.logo_overlay else None
+            ),
+            "prompt_version": PROMPT_VERSION,
+        }
+
+        new_id = UUID(str(row_payload["id"]))
+        # The in-process slot bounds running jobs in a way owner writes to ``status`` can't
+        # lift. start_generation refuses to insert without one, so a refusal leaves the key
+        # free; replays never need one. The claim marks the new id as this process's to run.
+        reserved = self._job_runner.reserve(self._user.id)
+        self._job_runner.try_claim(new_id)
+        try:
+            result = await self._repo.start(
+                row_payload,
+                idem_key,
+                request_hash,
+                slot_available=reserved,
+            )
+            if result.outcome == "created" and result.row is not None:
+                return self._submit(result.row, stored_key, selection.provider), False
+            self._job_runner.unclaim(new_id)
+            if result.outcome == "replayed" and result.row is not None:
+                return self._replay(result.row, stored_key, selection.provider, reserved), True
+        except BaseException:
+            self._job_runner.unclaim(new_id)
+            if reserved:
+                self._job_runner.release(self._user.id)
+            raise
+        if reserved:
+            self._job_runner.release(self._user.id)
+
+        if result.outcome == "key_reused":
+            raise ApiError(
+                status=409,
+                code=IDEMPOTENCY_KEY_REUSED,
+                message=IDEMPOTENCY_KEY_REUSED_MESSAGE,
+            )
+
+        if result.outcome == "rate_limited.per_minute":
+            delay = result.retry_after_s if result.retry_after_s is not None else 60
+            raise ApiError(
+                status=429,
+                code=RATE_LIMITED_PER_MINUTE,
+                message=rate_limited_per_minute_message(delay),
+                details={"retry_after_s": delay},
+                headers={"Retry-After": str(delay)},
+            )
+
+        if result.outcome == "rate_limited.concurrent":
+            raise _concurrent_limit_error(
+                result.retry_after_s if result.retry_after_s is not None else 10
+            )
+
+        raise ApiError(status=500, code=INTERNAL_ERROR, message=INTERNAL_ERROR_MESSAGE)
+
+    def _needs_dispatch(self, row: dict[str, Any]) -> bool:
+        """True for a queued row that no task or admission in this process owns.
+
+        Such a row was admitted but never handed to a task: its response was lost before the
+        submit, the process restarted before the job started, or ``start_generation`` was
+        called directly. It made no provider call yet, so running it once is safe.
+        """
+        return row.get("status") == "queued" and not self._job_runner.is_claimed(
+            UUID(str(row["id"]))
         )
 
-        adapter = self._adapter_factory(selection.provider, settings=self._settings)
-        gen_id = UUID(str(row["id"]))
+    def _submit(
+        self, row: dict[str, Any], stored_key: StoredKey, provider: Provider
+    ) -> GenerationOut:
+        """Hand ``row`` to a task, which takes over the caller's slot and claim."""
+        out = _to_out(row)
+        adapter = self._adapter_factory(provider, settings=self._settings)
         self._job_runner.submit(
-            gen_id,
+            UUID(str(row["id"])),
             self._execute_job(row, stored_key, adapter),
+            user_id=self._user.id,
         )
+        return out
+
+    def _replay(
+        self,
+        row: dict[str, Any],
+        stored_key: StoredKey,
+        provider: Provider,
+        reserved: bool,
+    ) -> GenerationOut:
+        """Return a replayed row, running it first if it was admitted but never dispatched."""
+        gen_id = UUID(str(row["id"]))
+        if reserved and row.get("status") == "queued" and self._job_runner.try_claim(gen_id):
+            try:
+                return self._submit(row, stored_key, provider)
+            except BaseException:
+                self._job_runner.unclaim(gen_id)
+                raise
+        if reserved:
+            self._job_runner.release(self._user.id)
         return _to_out(row)
 
     async def _execute_job(

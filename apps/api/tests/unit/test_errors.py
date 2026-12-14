@@ -25,6 +25,10 @@ from app.errors import (
     CREDENTIALS_MISSING,
     CREDENTIALS_NOT_FOUND,
     ERROR_CODE_CATALOG,
+    GENERATION_INTERRUPTED,
+    GENERATION_INTERRUPTED_MESSAGE,
+    IDEMPOTENCY_KEY_REUSED,
+    IDEMPOTENCY_KEY_REUSED_MESSAGE,
     MODEL_DISABLED,
     MODEL_PROVIDER_MISMATCH,
     MODEL_UNKNOWN,
@@ -212,6 +216,14 @@ def test_error_code_catalog_constants_match_schema_pattern() -> None:
     assert BRAND_KIT_NOT_FOUND == "brand_kit.not_found"
     assert BRAND_KIT_LIMIT_REACHED == "brand_kit.limit_reached"
     assert BRAND_KIT_NAME_TAKEN == "brand_kit.name_taken"
+    assert IDEMPOTENCY_KEY_REUSED == "idempotency.key_reused"
+    assert IDEMPOTENCY_KEY_REUSED in ERROR_CODE_CATALOG
+    assert IDEMPOTENCY_KEY_REUSED_MESSAGE == (
+        "This request key was already used for a different request."
+    )
+    assert GENERATION_INTERRUPTED == "generation.interrupted"
+    assert GENERATION_INTERRUPTED in ERROR_CODE_CATALOG
+    assert GENERATION_INTERRUPTED_MESSAGE == "This generation was interrupted. Please try again."
     # Feature 011: an overlay names a logo the kit doesn't have.
     assert BRAND_KIT_LOGO_MISSING == "brand_kit.logo_missing"
     assert BRAND_KIT_LOGO_MISSING in ERROR_CODE_CATALOG
@@ -232,3 +244,24 @@ def test_error_code_catalog_constants_match_schema_pattern() -> None:
         assert body.code == code
         if code != NOT_IMPLEMENTED:
             assert dotted_re.match(code), f"{code} must match dotted error code pattern"
+
+
+def test_rate_limited_per_minute_message_uses_singular_for_one_second() -> None:
+    from app.errors import rate_limited_per_minute_message
+
+    assert rate_limited_per_minute_message(1).endswith("Try again in 1 second.")
+    assert rate_limited_per_minute_message(12).endswith("Try again in 12 seconds.")
+
+
+def test_sweeper_sql_message_matches_error_catalog() -> None:
+    """The pg_cron sweeper writes its message in SQL; it must not drift from the catalog."""
+    from pathlib import Path
+
+    migration = (
+        Path(__file__).resolve().parents[4]
+        / "supabase"
+        / "migrations"
+        / "20261212006000_generation_safeguards.sql"
+    ).read_text(encoding="utf-8")
+    assert f'"code":"{GENERATION_INTERRUPTED}"' in migration
+    assert f'"message":"{GENERATION_INTERRUPTED_MESSAGE}"' in migration

@@ -149,9 +149,12 @@ def idempotency_key(
             min_length=8,
             max_length=128,
             pattern=IDEMPOTENCY_KEY_PATTERN,
-            description="Optional idempotency key (8-128 chars of [A-Za-z0-9_-]).",
+            description=(
+                "Optional idempotency key (8-128 chars of [A-Za-z0-9_-]). "
+                "Repeats with the same key and body within 24 hours return the original generation."
+            ),
         ),
     ] = None,
 ) -> str | None:
-    """Validate optional Idempotency-Key request header (persistence is in feature 012)."""
+    """Validate optional Idempotency-Key request header."""
     return idempotency_key

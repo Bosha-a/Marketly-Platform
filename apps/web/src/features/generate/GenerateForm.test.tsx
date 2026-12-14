@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { components } from "@marketly/api-client";
@@ -121,6 +121,7 @@ describe("GenerateForm", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     cleanup();
   });
 
@@ -531,5 +532,69 @@ describe("GenerateForm", () => {
       expect(screen.getByRole("checkbox", { name: /add a logo/i })).toBeChecked();
     });
   });
+
+  it.each([
+    {
+      code: "rate_limited.per_minute",
+      message: "You've started 10 generations in the last minute. Try again in 12 seconds.",
+      retryAfterS: 12,
+    },
+    {
+      code: "rate_limited.concurrent",
+      message: "You already have 3 generations running. Try again when one finishes.",
+      retryAfterS: 10,
+    },
+  ])(
+    "handles 429 $code by disabling Generate for retry_after_s without auto-resubmitting",
+    async ({ code, message, retryAfterS }) => {
+      vi.useFakeTimers();
+      const postMock = vi.fn<GenerateFormApiClient["POST"]>().mockResolvedValueOnce({
+        error: {
+          error: {
+            code,
+            message,
+            details: { retry_after_s: retryAfterS },
+            request_id: "55555555-5555-4555-8555-555555555555",
+          },
+        },
+        response: new Response(null, { status: 429 }),
+      });
+      const onSubmitted = vi.fn();
+
+      render(
+        <GenerateForm
+          brandKits={[KIT_1]}
+          credentials={GEMINI_ONLY_VALID}
+          models={MODELS}
+          client={{ POST: postMock }}
+          onSubmitted={onSubmitted}
+        />,
+      );
+
+      fillValidForm();
+
+      const submit = screen.getByRole("button", { name: /generate/i });
+      await act(async () => {
+        fireEvent.click(submit);
+      });
+
+      expect(screen.getByRole("alert")).toHaveTextContent(message);
+      expect(submit).toBeDisabled();
+      expect(postMock).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync((retryAfterS - 1) * 1000);
+      });
+      expect(submit).toBeDisabled();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      expect(submit).toBeEnabled();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(postMock).toHaveBeenCalledTimes(1);
+      expect(onSubmitted).not.toHaveBeenCalled();
+    },
+  );
 });
 

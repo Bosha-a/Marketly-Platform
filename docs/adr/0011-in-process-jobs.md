@@ -3,7 +3,7 @@
 - **Status**: Proposed
 - **Date**: 2026-12-13
 - **Deciders**: Repository owner
-- **Related Specs**: `010-post-generation` (Research R1–R2, FR-009, FR-012)
+- **Related Specs**: `010-post-generation` (Research R1–R2, FR-009, FR-012), `012-generation-safeguards` (ADR-0007)
 
 ## Context
 
@@ -22,7 +22,7 @@ Social post generation runs two sequential AI provider calls (caption up to 60 s
    - Each job writes to PostgREST and Storage (`generated-images`) via `user_db_for(user_id, access_token, settings)` using the caller's own verified Supabase JWT so PostgreSQL RLS applies to every row and object write (keeping `app.security.service_role` confined to its three allowed modules).
    - `POST /api/v1/generations` checks that the caller's token has at least **360 seconds** remaining before expiry (covering the 5-minute polling ceiling plus margin) and rejects shorter-lived tokens with `401 auth.token_expired` so the web client refreshes and retries once.
 4. **Single-instance limit and exit criteria**:
-   - v1 runs a single FastAPI instance on Railway. A process restart loses any in-flight tasks; feature `012-generation-safeguards` adds a `pg_cron` sweeper (`sweep_interrupted_generations`) to mark orphaned `queued`/`running` rows as `failed` (`generation.interrupted`), while the web client stops polling after 5 minutes.
+   - v1 runs a single FastAPI instance on Railway. A process restart loses any in-flight tasks; feature `012-generation-safeguards` delivers the `pg_cron` sweeper (`private.sweep_interrupted_generations()`, recorded in [ADR-0007](0007-generation-sweeper.md)) that marks orphaned `queued`/`running` rows as `failed` (`generation.interrupted`) within 6 minutes, while the web client stops polling after 5 minutes.
    - **Exit criteria**: Replace `JobRunner` with an external durable queue and dedicated worker service (e.g., Redis + arq/RQ/Celery) as soon as the API scales beyond a single instance or sustained concurrent generation queue depth requires cross-process scheduling and restart recovery.
 
 ## Consequences

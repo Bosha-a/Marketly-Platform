@@ -63,4 +63,9 @@ describe("getNextStep", () => {
     expect(step.href).toBe(url);
     expect(step.external).toBe(true);
   });
+
+  it("maps generation.interrupted to Generate again", () => {
+    const step = getNextStep("generation.interrupted", "gemini");
+    expect(step.instruction).toMatch(/generate again/i);
+  });
 });

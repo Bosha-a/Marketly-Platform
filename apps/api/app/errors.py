@@ -58,6 +58,7 @@ ASSET_UNSUPPORTED_TYPE: Final = "asset.unsupported_type"
 ASSET_NOT_FOUND: Final = "asset.not_found"
 GENERATION_NOT_CANCELABLE: Final = "generation.not_cancelable"
 GENERATION_TERMINAL: Final = "generation.terminal"
+GENERATION_INTERRUPTED: Final = "generation.interrupted"
 INTERNAL_ERROR = "internal.error"
 NOT_IMPLEMENTED = "not_implemented"
 
@@ -99,6 +100,7 @@ ERROR_CODE_CATALOG: tuple[str, ...] = (
     ASSET_NOT_FOUND,
     GENERATION_NOT_CANCELABLE,
     GENERATION_TERMINAL,
+    GENERATION_INTERRUPTED,
     INTERNAL_ERROR,
     NOT_IMPLEMENTED,
 )
@@ -125,6 +127,17 @@ PROVIDER_VERIFY_UNREACHABLE_RECHECK_MESSAGE = (
     "We couldn't reach the provider to verify your key. Try again."
 )
 GENERATION_NOT_CANCELABLE_MESSAGE = "This generation has already finished."
+GENERATION_INTERRUPTED_MESSAGE = "This generation was interrupted. Please try again."
+IDEMPOTENCY_KEY_REUSED_MESSAGE = "This request key was already used for a different request."
+RATE_LIMITED_CONCURRENT_MESSAGE = (
+    "You already have 3 generations running. Try again when one finishes."
+)
+
+
+def rate_limited_per_minute_message(retry_after_s: int) -> str:
+    """Build user-facing 429 message for the per-minute start limit."""
+    unit = "second" if retry_after_s == 1 else "seconds"
+    return f"You've started 10 generations in the last minute. Try again in {retry_after_s} {unit}."
 
 
 class ApiError(Exception):
