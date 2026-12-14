@@ -21,6 +21,7 @@ from app.schemas.content import (
     RegenerateRequest,
 )
 from app.schemas.generations import GenerationOut
+from app.services.content import ContentService, get_content_service
 
 router = APIRouter(prefix="/api/v1/content", tags=["content"])
 
@@ -42,12 +43,14 @@ def list_content(
 @router.get(
     "/{content_id}",
     response_model=ContentItemOut,
-    responses=error_responses(401, 404, 501),
+    responses=error_responses(401, 404),
 )
-def get_content_item(content_id: UUID) -> ContentItemOut:
+async def get_content_item(
+    content_id: UUID,
+    service: Annotated[ContentService, Depends(get_content_service)],
+) -> ContentItemOut:
     """Get a single content item detail."""
-    _ = content_id
-    raise ApiError(501, NOT_IMPLEMENTED, "Not implemented yet.")
+    return await service.get_detail(content_id)
 
 
 @router.patch(

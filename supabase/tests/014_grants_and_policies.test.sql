@@ -125,7 +125,7 @@ select is_empty(
   'no custom role has rolbypassrls'
 );
 
--- 10. no function in public is executable by anon or authenticated (RPC exposure)
+-- 10. no unexpected function in public is executable by anon or authenticated (RPC exposure)
 select is_empty(
   $q$
   select p.oid::regprocedure::text
@@ -134,10 +134,16 @@ select is_empty(
   where n.nspname = 'public'
     and (
       has_function_privilege('anon', p.oid, 'EXECUTE')
-      or has_function_privilege('authenticated', p.oid, 'EXECUTE')
+      or (
+        has_function_privilege('authenticated', p.oid, 'EXECUTE')
+        and (
+          p.prosecdef
+          or p.proname not in ('finish_generation', 'cancel_generation')
+        )
+      )
     )
   $q$,
-  'no public function is executable by anon or authenticated'
+  'only allowlisted security-invoker RPCs in public are executable by authenticated; anon has none'
 );
 
 select * from finish();

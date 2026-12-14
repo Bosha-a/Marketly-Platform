@@ -11,11 +11,11 @@ select gen_random_uuid() as gen_b \gset
 
 insert into public.generations (
   id, user_id, brand_kit_snapshot, platform, provider,
-  text_model, brief, goal, include_hashtags, output
+  text_model, brief, goal, include_hashtags, output, prompt_version
 )
 values
-  (:'gen_a'::uuid, :'user_a'::uuid, '{}'::jsonb, 'instagram', 'gemini', 'gemini-3.5-flash-lite', 'Index test brief for user A.', 'awareness', true, 'caption'),
-  (:'gen_b'::uuid, :'user_b'::uuid, '{}'::jsonb, 'instagram', 'gemini', 'gemini-3.5-flash-lite', 'Index test brief for user B.', 'awareness', true, 'caption');
+  (:'gen_a'::uuid, :'user_a'::uuid, '{}'::jsonb, 'instagram', 'gemini', 'gemini-3.5-flash-lite', 'Index test brief for user A.', 'awareness', true, 'caption', 'v1'),
+  (:'gen_b'::uuid, :'user_b'::uuid, '{}'::jsonb, 'instagram', 'gemini', 'gemini-3.5-flash-lite', 'Index test brief for user B.', 'awareness', true, 'caption', 'v1');
 
 insert into public.content_items (
   user_id, generation_id, platform, provider, text_model,

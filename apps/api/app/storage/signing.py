@@ -125,12 +125,22 @@ async def signed_url(
     bucket: str,
     path: str,
     expires_in: int = 600,
+    *,
+    download: str | None = None,
 ) -> tuple[str, datetime]:
     """Create a short-lived signed URL for one object and return ``(url, expires_at)``."""
     _validate_storage_path(path)
     async with _service_storage_client(settings) as client:
         issued_at = _utcnow()
-        res = await client.from_(bucket).create_signed_url(path, expires_in)
+        storage_bucket = client.from_(bucket)
+        if download is not None:
+            res = await storage_bucket.create_signed_url(
+                path,
+                expires_in,
+                options={"download": download},
+            )
+        else:
+            res = await storage_bucket.create_signed_url(path, expires_in)
     raw_url = cast(str | None, res.get("signedURL") or res.get("signedUrl"))
     if not raw_url:
         raise RuntimeError(f"Failed to create signed URL for {path!r}")

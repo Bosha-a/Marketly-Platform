@@ -1,0 +1,286 @@
+"""In-process asyncio job runner and background post generation pipeline (R1, R3, R4)."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Coroutine
+from datetime import UTC, datetime
+from typing import Any, Protocol
+from uuid import UUID, uuid4
+
+import anyio.to_thread
+from pydantic import SecretStr
+
+from app.db.user_db import UserDb
+from app.domain.platforms import PLATFORMS
+from app.errors import (
+    INTERNAL_ERROR,
+    INTERNAL_ERROR_MESSAGE,
+    PROVIDER_BAD_RESPONSE,
+    PROVIDER_INVALID_CREDENTIALS,
+)
+from app.generation.captions import fit_caption, parse_caption
+from app.images.output import GeneratedImage, ImagePipeline, normalize_generated
+from app.images.sanitize import UnsupportedImageTypeError
+from app.prompts import PROMPT_VERSION
+from app.prompts.builder import (
+    build_caption_prompt,
+    build_image_prompt,
+    max_output_chars_for_platform,
+)
+from app.providers import ProviderError, call_with_retry, error_body
+from app.providers.base import CaptionRequest, ImageRequest, ProviderAdapter
+from app.repositories.generations import GenerationRepo, TerminalStatus
+from app.schemas.brand_kits import Platform
+from app.schemas.credentials import Provider
+
+logger = logging.getLogger(__name__)
+
+
+class GeneratedImageStorage(Protocol):
+    """Private generated-images storage operations scoped to the owner."""
+
+    async def upload(self, path: str, data: bytes, content_type: str) -> None: ...
+
+    async def remove(self, paths: list[str]) -> None: ...
+
+
+class UserGeneratedStorage:
+    """``GeneratedImageStorage`` backed by ``UserDb.storage`` using the caller's JWT."""
+
+    def __init__(self, db: UserDb) -> None:
+        self._bucket = db.storage.from_("generated-images")
+
+    async def upload(self, path: str, data: bytes, content_type: str) -> None:
+        await self._bucket.upload(path, data, {"content-type": content_type, "x-upsert": "false"})
+
+    async def remove(self, paths: list[str]) -> None:
+        if paths:
+            await self._bucket.remove(paths)
+
+
+class JobRunner:
+    """Owns in-process generation tasks for the FastAPI lifespan."""
+
+    def __init__(self) -> None:
+        self._tasks: dict[UUID, asyncio.Task[None]] = {}
+
+    def submit(self, generation_id: UUID, coro: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+        """Schedule ``coro`` as a tracked task and retain a strong reference until done."""
+        task = asyncio.create_task(coro, name=f"generation-{generation_id}")
+        self._tasks[generation_id] = task
+        task.add_done_callback(lambda done: self._on_done(generation_id, done))
+        return task
+
+    def _on_done(self, generation_id: UUID, task: asyncio.Task[None]) -> None:
+        if self._tasks.get(generation_id) is task:
+            self._tasks.pop(generation_id, None)
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            logger.error(
+                "generation_job_failed generation_id=%s",
+                generation_id,
+                exc_info=(type(exc), exc, exc.__traceback__),
+            )
+
+    def has_task(self, generation_id: UUID) -> bool:
+        """Return True if an unfinished task is currently tracked for ``generation_id``."""
+        task = self._tasks.get(generation_id)
+        return task is not None and not task.done()
+
+    def cancel(self, generation_id: UUID) -> bool:
+        """Request cancellation of the tracked task for ``generation_id``."""
+        task = self._tasks.get(generation_id)
+        if task is None or task.done():
+            return False
+        return task.cancel()
+
+    async def shutdown(self, timeout: float = 10.0) -> None:
+        """Wait up to ``timeout`` seconds for running tasks, then cancel any remaining ones."""
+        pending = [task for task in self._tasks.values() if not task.done()]
+        if not pending:
+            return
+        _done, still_pending = await asyncio.wait(pending, timeout=timeout)
+        for task in still_pending:
+            task.cancel()
+        if still_pending:
+            await asyncio.gather(*still_pending, return_exceptions=True)
+
+
+async def _safe_remove(storage: GeneratedImageStorage, paths: list[str]) -> None:
+    try:
+        await storage.remove(paths)
+    except Exception:
+        logger.warning("Failed to remove discarded generated image(s)", exc_info=True)
+
+
+async def run_generation(
+    gen: dict[str, Any],
+    *,
+    api_key: SecretStr,
+    key_revision: UUID,
+    adapter: ProviderAdapter,
+    repo: GenerationRepo,
+    storage: GeneratedImageStorage,
+    credentials: Any,
+    image_pipeline: ImagePipeline = normalize_generated,
+) -> None:
+    """Execute caption, optional image, and atomic persistence for one generation row.
+
+    Any unexpected exception (not cancellation) marks the row ``failed`` with
+    ``internal.error`` so it never stays ``running`` until the 012 sweeper, then
+    re-raises so ``JobRunner`` logs it.
+    """
+    gen_id = UUID(str(gen["id"]))
+    try:
+        await _run_generation_steps(
+            gen,
+            api_key=api_key,
+            key_revision=key_revision,
+            adapter=adapter,
+            repo=repo,
+            storage=storage,
+            credentials=credentials,
+            image_pipeline=image_pipeline,
+        )
+    except Exception:
+        try:
+            await repo.finish(
+                gen_id,
+                "failed",
+                {"code": INTERNAL_ERROR, "message": INTERNAL_ERROR_MESSAGE, "details": {}},
+                None,
+            )
+        except Exception:
+            logger.warning("Failed to record failure for generation_id=%s", gen_id, exc_info=True)
+        raise
+
+
+async def _run_generation_steps(
+    gen: dict[str, Any],
+    *,
+    api_key: SecretStr,
+    key_revision: UUID,
+    adapter: ProviderAdapter,
+    repo: GenerationRepo,
+    storage: GeneratedImageStorage,
+    credentials: Any,
+    image_pipeline: ImagePipeline,
+) -> None:
+    gen_id = UUID(str(gen["id"]))
+    user_id = UUID(str(gen["user_id"]))
+    platform = Platform(str(gen["platform"]))
+    provider = Provider(str(gen["provider"]))
+    spec = PLATFORMS[platform]
+    kit_snapshot = dict(gen["brand_kit_snapshot"])
+    prompt_version = str(gen.get("prompt_version") or PROMPT_VERSION)
+
+    if await repo.is_canceled(gen_id):
+        return
+    if not await repo.mark_running(gen_id, "caption"):
+        return
+
+    system_prompt, user_prompt = build_caption_prompt(gen, kit_snapshot, version=prompt_version)
+    cap_req = CaptionRequest(
+        model_id=str(gen["text_model"]),
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        max_output_chars=max_output_chars_for_platform(spec),
+    )
+
+    async def _caption_call(remaining_s: float) -> Any:
+        raw_result = await adapter.generate_caption(api_key, cap_req, timeout_s=remaining_s)
+        return parse_caption(raw_result.text)
+
+    caption_started_at = datetime.now(UTC)
+    try:
+        parsed_caption = await call_with_retry(_caption_call, deadline_s=60.0)
+    except ProviderError as err:
+        if await repo.is_canceled(gen_id):
+            return
+        if err.code == PROVIDER_INVALID_CREDENTIALS:
+            await credentials.mark_invalid(user_id, provider, key_revision, caption_started_at)
+        await repo.finish(gen_id, "failed", error_body(err), None)
+        return
+
+    if await repo.is_canceled(gen_id):
+        return
+
+    fitted_caption = fit_caption(parsed_caption, spec, bool(gen["include_hashtags"]))
+
+    generated_img: GeneratedImage | None = None
+    image_error: dict[str, Any] | None = None
+    if gen["output"] == "caption_and_image":
+        if not await repo.mark_running(gen_id, "image"):
+            return
+        img_prompt = build_image_prompt(gen, kit_snapshot, spec.aspect_ratio)
+        img_req = ImageRequest(
+            model_id=str(gen["image_model"]),
+            prompt=img_prompt,
+            aspect_ratio=spec.aspect_ratio,
+        )
+
+        async def _image_call(remaining_s: float) -> Any:
+            return await adapter.generate_image(api_key, img_req, timeout_s=remaining_s)
+
+        image_started_at = datetime.now(UTC)
+        try:
+            img_result = await call_with_retry(_image_call, deadline_s=150.0)
+            if await repo.is_canceled(gen_id):
+                return
+            generated_img = await anyio.to_thread.run_sync(image_pipeline, img_result.data)
+        except ProviderError as err:
+            if await repo.is_canceled(gen_id):
+                return
+            if err.code == PROVIDER_INVALID_CREDENTIALS:
+                await credentials.mark_invalid(user_id, provider, key_revision, image_started_at)
+            image_error = error_body(err)
+        except UnsupportedImageTypeError as err:
+            if await repo.is_canceled(gen_id):
+                return
+            image_error = error_body(ProviderError(PROVIDER_BAD_RESPONSE, detail=str(err)))
+
+    if await repo.is_canceled(gen_id):
+        return
+    if not await repo.mark_running(gen_id, "saving"):
+        return
+
+    content_id = uuid4()
+    image_path: str | None = None
+    image_width: int | None = None
+    image_height: int | None = None
+    finished = False
+    try:
+        if generated_img is not None:
+            image_path = f"{user_id}/{gen_id}/{content_id}.png"
+            image_width = generated_img.width
+            image_height = generated_img.height
+            await storage.upload(image_path, generated_img.png, "image/png")
+            if await repo.is_canceled(gen_id):
+                await _safe_remove(storage, [image_path])
+                return
+
+        final_status: TerminalStatus = (
+            "partially_succeeded" if image_error is not None else "succeeded"
+        )
+        content_payload: dict[str, Any] = {
+            "id": str(content_id),
+            "source_content_id": None,
+            "caption": fitted_caption.caption,
+            "original_caption": fitted_caption.caption,
+            "hashtags": fitted_caption.hashtags,
+            "image_path": image_path,
+            "image_width": image_width,
+            "image_height": image_height,
+            "is_favorite": False,
+        }
+        finished = await repo.finish(gen_id, final_status, image_error, content_payload)
+        if not finished and image_path is not None:
+            await _safe_remove(storage, [image_path])
+    except BaseException:
+        if not finished and image_path is not None:
+            await _safe_remove(storage, [image_path])
+        raise

@@ -52,6 +52,8 @@ BRAND_KIT_NAME_TAKEN: Final = "brand_kit.name_taken"
 ASSET_TOO_LARGE: Final = "asset.too_large"
 ASSET_UNSUPPORTED_TYPE: Final = "asset.unsupported_type"
 ASSET_NOT_FOUND: Final = "asset.not_found"
+GENERATION_NOT_CANCELABLE: Final = "generation.not_cancelable"
+GENERATION_TERMINAL: Final = "generation.terminal"
 INTERNAL_ERROR = "internal.error"
 NOT_IMPLEMENTED = "not_implemented"
 
@@ -90,6 +92,8 @@ ERROR_CODE_CATALOG: tuple[str, ...] = (
     ASSET_TOO_LARGE,
     ASSET_UNSUPPORTED_TYPE,
     ASSET_NOT_FOUND,
+    GENERATION_NOT_CANCELABLE,
+    GENERATION_TERMINAL,
     INTERNAL_ERROR,
     NOT_IMPLEMENTED,
 )
@@ -115,6 +119,7 @@ PROVIDER_VERIFY_UNREACHABLE_SAVE_MESSAGE = (
 PROVIDER_VERIFY_UNREACHABLE_RECHECK_MESSAGE = (
     "We couldn't reach the provider to verify your key. Try again."
 )
+GENERATION_NOT_CANCELABLE_MESSAGE = "This generation has already finished."
 
 
 class ApiError(Exception):

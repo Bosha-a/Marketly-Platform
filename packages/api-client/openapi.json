@@ -2261,16 +2261,6 @@
               }
             },
             "description": "Internal server error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "Not implemented"
           }
         },
         "security": [
@@ -2977,16 +2967,6 @@
               }
             },
             "description": "Internal server error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "Not implemented"
           }
         },
         "security": [
@@ -3066,16 +3046,6 @@
               }
             },
             "description": "Internal server error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "Not implemented"
           }
         },
         "security": [
@@ -3165,16 +3135,6 @@
               }
             },
             "description": "Internal server error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "Not implemented"
           }
         },
         "security": [

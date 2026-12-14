@@ -910,6 +910,8 @@ async def test_replace_keeps_single_secret(...):  # KEY-AC6
 
 ### Task 24: Platform specs, prompt templates and caption post-processing
 
+> **Delivered in `010-post-generation`:** `app/domain/platforms.py`, `app/prompts/{facebook,instagram,linkedin}.v1.md`, `app/prompts/digests.toml`, `app/prompts/builder.py`, and `app/generation/captions.py` (`parse_caption`, `fit_caption`, `utf16_len`). Exact pixel sizes (`width`, `height`) and `app/images/compose.py` belong to `011-platform-image-formatting`.
+
 **Files:**
 - Create: `apps/api/app/domain/platforms.py`, `apps/api/app/prompts/{instagram,facebook,linkedin}.v1.md`, `apps/api/app/prompts/builder.py`
 - Test: `apps/api/tests/unit/test_prompts.py`
@@ -976,6 +978,8 @@ def test_parse_caption_bad_json_raises_bad_response(): ...
 
 ### Task 26: Start generation — validation, preconditions, rate limit, idempotency
 
+> **Split across `010-post-generation` and `012-generation-safeguards`:** `010-post-generation` delivers `supabase/migrations/20261212004000_generation_runner.sql` (`prompt_version`, `generations_guard_transition`, `finish_generation`, `cancel_generation`), `app/repositories/generations.py`, `app/generation/service.py`, and `app/routers/generations.py`. `logo_overlay` validation/application moves to `011-platform-image-formatting`; `start_generation` rate limits, idempotency storage, and the `pg_cron` sweeper move to `012-generation-safeguards`.
+
 **Files:**
 - Create: `supabase/migrations/20261212003000_start_generation.sql`, `supabase/tests/040_start_generation.test.sql`
 - Create: `apps/api/app/repositories/generations.py`, `apps/api/app/services/generation/service.py`
@@ -1018,6 +1022,8 @@ def test_parse_caption_bad_json_raises_bad_response(): ...
 - [ ] **Step 5:** Commit `feat(api): start generation with atomic rate limit and idempotency`.
 
 ### Task 27: Generation job runner
+
+> **Delivered in `010-post-generation`:** `app/generation/runner.py` (`JobRunner`, `run_generation`, `ImagePipeline`), `app/images/output.py` (`normalize_generated`), `app/repositories/content.py` (`ContentRepo.get`), `app/services/content.py` (`ContentService.get_detail`), `app/routers/content.py` (`GET /api/v1/content/{content_id}`), and `docs/adr/0011-in-process-jobs.md`. Exact platform resizing and logo overlay extend `ImagePipeline` in `011-platform-image-formatting`.
 
 **Files:**
 - Create: `apps/api/app/services/generation/runner.py`, `apps/api/app/repositories/content.py` (insert part)
@@ -1136,6 +1142,8 @@ def test_parse_caption_bad_json_raises_bad_response(): ...
 - [ ] **Step 5:** Commit `feat(api): regenerate content by scope as a new linked version`.
 
 ### Task 31: Web — Generate screen
+
+> **Split across `010-post-generation` and `015-app-shell-onboarding`:** `010-post-generation` specifies the feature components under `apps/web/src/features/generate/` (`useGeneration`, `ProgressPanel`, `GenerateForm`, `ModelPicker`, `ResultPanel`, `SwitchProviderDialog`, `schema`, `nextSteps`); mounting `/generate` waits for `015-app-shell-onboarding` (`BrandKitSelect`, `LiveRegion`, UI stack ADR), and "Retry image" activates in `014-content-regeneration`.
 
 **Files:**
 - Create: `apps/web/src/app/(app)/generate/page.tsx`

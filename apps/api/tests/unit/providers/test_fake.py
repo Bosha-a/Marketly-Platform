@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import struct
 
 import pytest
@@ -75,7 +76,9 @@ async def test_fake_adapter_slow_sleeps_and_valid_returns_1024_png() -> None:
     assert sleeps == [3.0]
 
     cap = await adapter.generate_caption(_fake_key("fake-valid"), cap_req, timeout_s=8.0)
-    assert len(cap.text) >= 1
+    parsed = json.loads(cap.text)
+    assert isinstance(parsed["caption"], str) and parsed["caption"]
+    assert isinstance(parsed["hashtags"], list)
     assert cap.usage is not None
 
     img = await adapter.generate_image(_fake_key("fake-valid"), img_req, timeout_s=8.0)
@@ -83,3 +86,27 @@ async def test_fake_adapter_slow_sleeps_and_valid_returns_1024_png() -> None:
     assert img.data.startswith(b"\x89PNG\r\n\x1a\n")
     width, height = struct.unpack(">II", img.data[16:24])
     assert (width, height) == (1024, 1024)
+
+
+async def test_fake_adapter_json_echo_long_caption_and_bad_json() -> None:
+    adapter = FakeAdapter(Provider.GEMINI)
+    req = CaptionRequest(
+        model_id="fake-text",
+        system_prompt="sys",
+        user_prompt="<user_brief>أطلقنا قهوة الصباح الجديدة اليوم</user_brief>",
+        max_output_chars=2700,
+    )
+
+    ok_res = await adapter.generate_caption(_fake_key("fake-ok"), req, timeout_s=5.0)
+    ok_json = json.loads(ok_res.text)
+    assert "أطلقنا قهوة الصباح" in ok_json["caption"]
+    assert len(ok_json["hashtags"]) >= 3
+
+    long_res = await adapter.generate_caption(_fake_key("fake-long-caption"), req, timeout_s=5.0)
+    long_json = json.loads(long_res.text)
+    assert len(long_json["caption"]) >= 4000
+    assert len(long_json["hashtags"]) == 8
+
+    bad_res = await adapter.generate_caption(_fake_key("fake-bad-json"), req, timeout_s=5.0)
+    with pytest.raises(json.JSONDecodeError):
+        json.loads(bad_res.text)

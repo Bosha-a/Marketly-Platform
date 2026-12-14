@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import re
 import struct
 import zlib
 from collections.abc import Awaitable, Callable
 from functools import lru_cache
+from html import unescape
 
 from pydantic import SecretStr
 
@@ -19,6 +22,16 @@ from app.logging import register_secret
 from app.providers.base import CaptionRequest, CaptionResult, ImageRequest, ImageResult, Usage
 from app.providers.errors import ProviderError
 from app.schemas.credentials import Provider
+
+_USER_BRIEF_RE = re.compile(r"<user_brief>(.*?)</user_brief>", re.DOTALL)
+
+
+def _extract_brief_snippet(user_prompt: str) -> str:
+    match = _USER_BRIEF_RE.search(user_prompt)
+    raw_brief = unescape(match.group(1)) if match else user_prompt
+    words = raw_brief.strip().split()
+    snippet = " ".join(words[:10])
+    return snippet[:120] if snippet else "Simulated post"
 
 
 def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
@@ -65,10 +78,45 @@ class FakeAdapter:
         timeout_s: float,
     ) -> CaptionResult:
         _ = timeout_s
-        await self._check_prefix(key)
-        text = f"[{self.provider.value}:{req.model_id}] Simulated social post caption."
+        raw = await self._check_prefix(key)
+        if raw.startswith("fake-bad-json"):
+            return CaptionResult(
+                text="This is not valid JSON output from the fake provider.",
+                usage=Usage(input_tokens=16, output_tokens=12),
+            )
+        if raw.startswith("fake-long-caption"):
+            long_body = ("marketing " * 450).strip()
+            payload = {
+                "caption": long_body,
+                "hashtags": [
+                    "#brand",
+                    "#marketing",
+                    "#growth",
+                    "#launch",
+                    "#social",
+                    "#design",
+                    "#studio",
+                    "#posts",
+                ],
+            }
+            return CaptionResult(
+                text=json.dumps(payload, ensure_ascii=False),
+                usage=Usage(input_tokens=24, output_tokens=900),
+            )
+
+        snippet = _extract_brief_snippet(req.user_prompt)
+        caption = f"{snippet} [{self.provider.value}:{req.model_id}]"
+        payload = {
+            "caption": caption,
+            "hashtags": ["#brand", "#marketing", "#social", "#launch"],
+        }
+        encoded = json.dumps(payload, ensure_ascii=False)
+        if len(encoded) > req.max_output_chars:
+            # Preserve valid JSON when small unit-test max_output_chars values are passed.
+            minimal = {"caption": f"[{self.provider.value}]", "hashtags": []}
+            encoded = json.dumps(minimal, ensure_ascii=False)[: req.max_output_chars]
         return CaptionResult(
-            text=text[: req.max_output_chars],
+            text=encoded,
             usage=Usage(input_tokens=16, output_tokens=24),
         )
 

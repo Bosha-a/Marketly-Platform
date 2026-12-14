@@ -33,10 +33,10 @@ values
   (:'asset_a'::uuid, :'user_a'::uuid, :'kit_a'::uuid, 'primary', :'user_a' || '/brand-kits/' || :'kit_a' || '/' || :'asset_a' || '.png', 'image/png', 64, 64, 1024),
   (:'asset_b'::uuid, :'user_b'::uuid, :'kit_b'::uuid, 'primary', :'user_b' || '/brand-kits/' || :'kit_b' || '/' || :'asset_b' || '.png', 'image/png', 64, 64, 1024);
 
-insert into public.generations (id, user_id, brand_kit_id, brand_kit_snapshot, platform, provider, text_model, brief, goal, include_hashtags, output)
+insert into public.generations (id, user_id, brand_kit_id, brand_kit_snapshot, platform, provider, text_model, brief, goal, include_hashtags, output, prompt_version)
 values
-  (:'gen_a'::uuid, :'user_a'::uuid, :'kit_a'::uuid, '{}'::jsonb, 'instagram', 'gemini', 'gemini-3.5-flash-lite', 'Brief for user A generation.', 'awareness', true, 'caption'),
-  (:'gen_b'::uuid, :'user_b'::uuid, :'kit_b'::uuid, '{}'::jsonb, 'instagram', 'gemini', 'gemini-3.5-flash-lite', 'Brief for user B generation.', 'awareness', true, 'caption');
+  (:'gen_a'::uuid, :'user_a'::uuid, :'kit_a'::uuid, '{}'::jsonb, 'instagram', 'gemini', 'gemini-3.5-flash-lite', 'Brief for user A generation.', 'awareness', true, 'caption', 'v1'),
+  (:'gen_b'::uuid, :'user_b'::uuid, :'kit_b'::uuid, '{}'::jsonb, 'instagram', 'gemini', 'gemini-3.5-flash-lite', 'Brief for user B generation.', 'awareness', true, 'caption', 'v1');
 
 insert into public.content_items (id, user_id, generation_id, platform, provider, text_model, caption, original_caption, brand_kit_snapshot)
 values
@@ -100,7 +100,7 @@ select is((select count(*)::int from upd), 0, 'generations: B update on A affect
 with del as (delete from public.generations where id = :'gen_a'::uuid returning 1)
 select is((select count(*)::int from del), 0, 'generations: B delete on A affects 0 rows');
 select throws_ok(
-  format($q$insert into public.generations (user_id, brand_kit_snapshot, platform, provider, text_model, brief, goal, include_hashtags, output) values (%L, '{}'::jsonb, 'instagram', 'gemini', 'm', 'Valid brief text here', 'awareness', true, 'caption')$q$, :'user_a'),
+  format($q$insert into public.generations (user_id, brand_kit_snapshot, platform, provider, text_model, brief, goal, include_hashtags, output, prompt_version) values (%L, '{}'::jsonb, 'instagram', 'gemini', 'm', 'Valid brief text here', 'awareness', true, 'caption', 'v1')$q$, :'user_a'),
   '42501', null, 'generations: B insert with user_id = A throws 42501'
 );
 

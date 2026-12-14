@@ -18,7 +18,7 @@ values (:'kit_a'::uuid, :'user_a'::uuid, 'XRef Kit A', '[{"hex":"#111111","role"
 
 insert into public.generations (
   id, user_id, brand_kit_id, brand_kit_snapshot, platform, provider,
-  text_model, brief, goal, include_hashtags, output
+  text_model, brief, goal, include_hashtags, output, prompt_version
 )
 values (
   :'gen_a'::uuid,
@@ -26,7 +26,7 @@ values (
   :'kit_a'::uuid,
   '{"id":"00000000-0000-0000-0000-000000000001","name":"XRef Kit A"}'::jsonb,
   'instagram', 'gemini', 'gemini-3.5-flash-lite',
-  'Cross-tenant test brief for user A.', 'awareness', true, 'caption'
+  'Cross-tenant test brief for user A.', 'awareness', true, 'caption', 'v1'
 );
 
 insert into public.content_items (
@@ -50,12 +50,12 @@ values (
 -- Seed B's own generation so B can attempt pointing content_items.source_content_id at A
 insert into public.generations (
   id, user_id, brand_kit_snapshot, platform, provider,
-  text_model, brief, goal, include_hashtags, output
+  text_model, brief, goal, include_hashtags, output, prompt_version
 )
 values (
   :'gen_b'::uuid, :'user_b'::uuid, '{}'::jsonb,
   'instagram', 'gemini', 'gemini-3.5-flash-lite',
-  'Cross-tenant test brief for user B.', 'awareness', true, 'caption'
+  'Cross-tenant test brief for user B.', 'awareness', true, 'caption', 'v1'
 );
 
 -- As B, every cross-owner FK insert throws 23503
@@ -72,8 +72,8 @@ select throws_ok(
 
 select throws_ok(
   format(
-    $q$insert into public.generations (user_id, brand_kit_id, brand_kit_snapshot, platform, provider, text_model, brief, goal, include_hashtags, output)
-       values (%L, %L, '{}'::jsonb, 'instagram', 'gemini', 'gemini-3.5-flash-lite', 'Valid brief text here', 'awareness', true, 'caption')$q$,
+    $q$insert into public.generations (user_id, brand_kit_id, brand_kit_snapshot, platform, provider, text_model, brief, goal, include_hashtags, output, prompt_version)
+       values (%L, %L, '{}'::jsonb, 'instagram', 'gemini', 'gemini-3.5-flash-lite', 'Valid brief text here', 'awareness', true, 'caption', 'v1')$q$,
     :'user_b', :'kit_a'
   ),
   '23503', null, 'generations rejects cross-tenant brand_kit_id with 23503'

@@ -72,7 +72,7 @@ values (
 
 insert into public.generations (
   id, user_id, brand_kit_id, brand_kit_snapshot, platform, provider,
-  text_model, brief, goal, include_hashtags, output, created_at, updated_at
+  text_model, brief, goal, include_hashtags, output, prompt_version, created_at, updated_at
 )
 values (
   :'gen_id'::uuid,
@@ -86,6 +86,7 @@ values (
   'awareness',
   true,
   'caption',
+  'v1',
   timezone('utc', now()) - interval '10 minutes',
   timezone('utc', now()) - interval '10 minutes'
 );
@@ -249,8 +250,8 @@ select throws_ok(
 
 select throws_ok(
   format(
-    $q$insert into public.generations (user_id, brand_kit_id, brand_kit_snapshot, platform, provider, text_model, brief, goal, include_hashtags, output)
-       values (%L, %L, '{}'::jsonb, 'tiktok', 'gemini', 'gemini-3.5-flash-lite', 'Valid brief length text', 'awareness', true, 'caption')$q$,
+    $q$insert into public.generations (user_id, brand_kit_id, brand_kit_snapshot, platform, provider, text_model, brief, goal, include_hashtags, output, prompt_version)
+       values (%L, %L, '{}'::jsonb, 'tiktok', 'gemini', 'gemini-3.5-flash-lite', 'Valid brief length text', 'awareness', true, 'caption', 'v1')$q$,
     :'alice_id', :'kit_id'
   ),
   '23514',
@@ -260,8 +261,8 @@ select throws_ok(
 
 select throws_ok(
   format(
-    $q$insert into public.generations (user_id, brand_kit_id, brand_kit_snapshot, platform, provider, text_model, brief, goal, include_hashtags, output)
-       values (%L, %L, '{}'::jsonb, 'instagram', 'gemini', 'gemini-3.5-flash-lite', 'Valid brief length text', 'virality', true, 'caption')$q$,
+    $q$insert into public.generations (user_id, brand_kit_id, brand_kit_snapshot, platform, provider, text_model, brief, goal, include_hashtags, output, prompt_version)
+       values (%L, %L, '{}'::jsonb, 'instagram', 'gemini', 'gemini-3.5-flash-lite', 'Valid brief length text', 'virality', true, 'caption', 'v1')$q$,
     :'alice_id', :'kit_id'
   ),
   '23514',
@@ -271,8 +272,8 @@ select throws_ok(
 
 select throws_ok(
   format(
-    $q$insert into public.generations (user_id, brand_kit_id, brand_kit_snapshot, platform, provider, text_model, brief, goal, include_hashtags, output)
-       values (%L, %L, '{}'::jsonb, 'instagram', 'gemini', 'gemini-3.5-flash-lite', 'Valid brief length text', 'awareness', true, 'video')$q$,
+    $q$insert into public.generations (user_id, brand_kit_id, brand_kit_snapshot, platform, provider, text_model, brief, goal, include_hashtags, output, prompt_version)
+       values (%L, %L, '{}'::jsonb, 'instagram', 'gemini', 'gemini-3.5-flash-lite', 'Valid brief length text', 'awareness', true, 'video', 'v1')$q$,
     :'alice_id', :'kit_id'
   ),
   '23514',
@@ -282,8 +283,8 @@ select throws_ok(
 
 select throws_ok(
   format(
-    $q$insert into public.generations (user_id, brand_kit_id, brand_kit_snapshot, platform, provider, text_model, brief, goal, include_hashtags, output, status)
-       values (%L, %L, '{}'::jsonb, 'instagram', 'gemini', 'gemini-3.5-flash-lite', 'Valid brief length text', 'awareness', true, 'caption', 'done')$q$,
+    $q$insert into public.generations (user_id, brand_kit_id, brand_kit_snapshot, platform, provider, text_model, brief, goal, include_hashtags, output, prompt_version, status)
+       values (%L, %L, '{}'::jsonb, 'instagram', 'gemini', 'gemini-3.5-flash-lite', 'Valid brief length text', 'awareness', true, 'caption', 'v1', 'done')$q$,
     :'alice_id', :'kit_id'
   ),
   '23514',
@@ -293,8 +294,8 @@ select throws_ok(
 
 select throws_ok(
   format(
-    $q$insert into public.generations (user_id, brand_kit_id, brand_kit_snapshot, platform, provider, text_model, brief, goal, include_hashtags, output, stage)
-       values (%L, %L, '{}'::jsonb, 'instagram', 'gemini', 'gemini-3.5-flash-lite', 'Valid brief length text', 'awareness', true, 'caption', 'publishing')$q$,
+    $q$insert into public.generations (user_id, brand_kit_id, brand_kit_snapshot, platform, provider, text_model, brief, goal, include_hashtags, output, prompt_version, stage)
+       values (%L, %L, '{}'::jsonb, 'instagram', 'gemini', 'gemini-3.5-flash-lite', 'Valid brief length text', 'awareness', true, 'caption', 'v1', 'publishing')$q$,
     :'alice_id', :'kit_id'
   ),
   '23514',
@@ -304,8 +305,8 @@ select throws_ok(
 
 select throws_ok(
   format(
-    $q$insert into public.generations (user_id, brand_kit_id, brand_kit_snapshot, platform, provider, text_model, brief, goal, include_hashtags, output)
-       values (%L, %L, '{}'::jsonb, 'instagram', 'gemini', 'gemini-3.5-flash-lite', 'too short', 'awareness', true, 'caption')$q$,
+    $q$insert into public.generations (user_id, brand_kit_id, brand_kit_snapshot, platform, provider, text_model, brief, goal, include_hashtags, output, prompt_version)
+       values (%L, %L, '{}'::jsonb, 'instagram', 'gemini', 'gemini-3.5-flash-lite', 'too short', 'awareness', true, 'caption', 'v1')$q$,
     :'alice_id', :'kit_id'
   ),
   '23514',
@@ -315,8 +316,8 @@ select throws_ok(
 
 select throws_ok(
   format(
-    $q$insert into public.generations (user_id, brand_kit_id, brand_kit_snapshot, platform, provider, text_model, brief, goal, include_hashtags, output, idempotency_key)
-       values (%L, %L, '{}'::jsonb, 'instagram', 'gemini', 'gemini-3.5-flash-lite', 'Valid brief length text', 'awareness', true, 'caption', 'bad!')$q$,
+    $q$insert into public.generations (user_id, brand_kit_id, brand_kit_snapshot, platform, provider, text_model, brief, goal, include_hashtags, output, prompt_version, idempotency_key)
+       values (%L, %L, '{}'::jsonb, 'instagram', 'gemini', 'gemini-3.5-flash-lite', 'Valid brief length text', 'awareness', true, 'caption', 'v1', 'bad!')$q$,
     :'alice_id', :'kit_id'
   ),
   '23514',
