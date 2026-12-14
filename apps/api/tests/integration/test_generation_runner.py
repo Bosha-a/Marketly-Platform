@@ -71,8 +71,8 @@ def _gen_body(kit_id: str, **overrides: Any) -> dict[str, Any]:
         "brand_kit_id": kit_id,
         "platform": "instagram",
         "provider": "gemini",
-        "text_model": "fake-gemini-text",
-        "image_model": "fake-gemini-image",
+        "text_model": "fake-text-gemini",
+        "image_model": "fake-image-gemini",
         "brief": "Summer espresso collection launch for coffee lovers.",
         "goal": "awareness",
         "call_to_action": "Visit our shop",
@@ -175,8 +175,9 @@ async def test_success_creates_content_item(
     detail = detail_res.json()
     assert detail["caption"] == detail["original_caption"]
     assert len(detail["hashtags"]) >= 1
-    assert detail["image_width"] == 1024
-    assert detail["image_height"] == 1024
+    # Instagram: the fake 1024 × 1024 image is fitted to 1080 × 1350 (feature 011).
+    assert detail["image_width"] == 1080
+    assert detail["image_height"] == 1350
 
     db = user_db_for(user_a.id, SecretStr(user_a.token), integration_settings)
     try:
@@ -242,16 +243,16 @@ async def test_only_requested_models_called(
                 kit_id,
                 platform="linkedin",
                 provider="openai",
-                text_model="fake-openai-text",
-                image_model="fake-openai-image",
+                text_model="fake-text-openai",
+                image_model="fake-image-openai",
             ),
         )
         assert res.status_code == 202
         final = await wait_terminal(client, user_a.token, res.json()["id"])
         assert final["status"] == "succeeded"
         assert [(c.provider, c.method, c.model_id, c.aspect_ratio) for c in recorder.calls] == [
-            (Provider.OPENAI, "generate_caption", "fake-openai-text", None),
-            (Provider.OPENAI, "generate_image", "fake-openai-image", "1.91:1"),
+            (Provider.OPENAI, "generate_caption", "fake-text-openai", None),
+            (Provider.OPENAI, "generate_image", "fake-image-openai", "1.91:1"),
         ]
 
 
@@ -702,7 +703,7 @@ async def test_invalid_key_during_job_marks_credential_invalid(
         assert final["error"]["code"] == "provider.invalid_credentials"
 
         creds = (await client.get("/api/v1/credentials", headers=_auth(user_a.token))).json()
-        gemini_cred = next(item for item in creds if item["provider"] == "gemini")
+        gemini_cred = next(item for item in creds["items"] if item["provider"] == "gemini")
         assert gemini_cred["status"] == "invalid"
         assert gemini_cred["last_error_code"] == "provider.invalid_credentials"
 
@@ -742,3 +743,75 @@ async def test_caption_failure_is_failed_without_content(
         assert rows == []
     finally:
         await db.aclose()
+
+
+@pytest.mark.parametrize(
+    ("platform", "requested", "saved"),
+    [
+        ("instagram", (1088, 1360), (1080, 1350)),
+        ("facebook", (1088, 1088), (1080, 1080)),
+        ("linkedin", (1200, 640), (1200, 627)),
+    ],
+)
+async def test_exact_platform_size_end_to_end_gen_ac9(
+    integration_settings: Settings,
+    user_a: TestUser,
+    platform: str,
+    requested: tuple[int, int],
+    saved: tuple[int, int],
+) -> None:
+    """Feature 011 US1: the OpenAI fake is asked for a 16-px-rounded size; the stored image
+    is exactly the platform size, both in the row and in the PNG itself."""
+    app = create_app(integration_settings)
+    recorder = install_recording_adapter(app)
+
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        kit_id = await _create_kit(client, user_a)
+        await _save_key(client, user_a, "openai", "fake-ok")
+        recorder.calls.clear()
+
+        post_res = await client.post(
+            "/api/v1/generations",
+            headers=_auth(user_a.token),
+            json=_gen_body(
+                kit_id,
+                platform=platform,
+                provider="openai",
+                text_model="fake-text-openai",
+                image_model="fake-image-openai",
+            ),
+        )
+        assert post_res.status_code == 202
+        final = await wait_terminal(client, user_a.token, post_res.json()["id"])
+        assert final["status"] == "succeeded"
+
+        image_calls = [c for c in recorder.calls if c.method == "generate_image"]
+        assert [c.size for c in image_calls] == [requested]
+
+        detail = (
+            await client.get(f"/api/v1/content/{final['content_id']}", headers=_auth(user_a.token))
+        ).json()
+        assert (detail["image_width"], detail["image_height"]) == saved
+
+    db = user_db_for(user_a.id, SecretStr(user_a.token), integration_settings)
+    try:
+        rows = (
+            await db.table("content_items")
+            .select("image_path")
+            .eq("id", final["content_id"])
+            .execute()
+        ).data
+        png = await db.storage.from_("generated-images").download(rows[0]["image_path"])
+    finally:
+        await db.aclose()
+
+    from io import BytesIO
+
+    from PIL import Image
+
+    with Image.open(BytesIO(png)) as stored:
+        assert stored.format == "PNG"
+        assert stored.size == saved

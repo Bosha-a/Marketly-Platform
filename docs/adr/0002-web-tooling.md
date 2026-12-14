@@ -29,6 +29,13 @@ The dependency audit (FR-012) found high and critical advisories in the original
 - root `pnpm.overrides` move Next.js 14's transitive `glob` to 10.5.0 and `postcss` to 8.5.35 (patched minor versions).
 Advisories against `next` 14.x itself are fixed only in Next.js 15.5+, which the constitution does not allow; see research R2.
 
+### Amendment 2026-12-14 (feature `010-post-generation`, owner-approved)
+
+To implement and unit-test the `src/features/generate/` polling hook and UI components before feature `015` mounts the `/generate` route, the following exact versions are pinned in `apps/web/package.json`:
+
+- `@tanstack/react-query`: `5.108.7` (runtime dependency for `useGeneration` polling via `refetchInterval`),
+- `@testing-library/react`: `16.3.3`, `@testing-library/jest-dom`: `6.10.0`, `jsdom`: `31.3.0`, and `@vitejs/plugin-react`: `5.2.0` (dev dependencies for Vitest React component/hook tests).
+
 ## Consequences
 
 - The schema lives once, in `src/lib/env-schema.mjs` (importable by `next.config.mjs`), with types in `env-schema.d.mts`; `src/lib/env.ts` re-exports it.

@@ -77,3 +77,24 @@ async def test_get_adapter_switches_between_fake_and_real_adapters(
         assert isinstance(get_adapter(Provider.OPENAI), OpenAIAdapter)
     finally:
         await close_http_client()
+
+
+def test_image_request_size_defaults_to_none() -> None:
+    from app.providers.base import ImageRequest
+
+    assert ImageRequest(model_id="m", prompt="p", aspect_ratio="1:1").size is None
+
+
+@pytest.mark.parametrize("size", [(256, 256), (1088, 1360), (4096, 4096)])
+def test_image_request_size_accepts_valid_sides(size: tuple[int, int]) -> None:
+    from app.providers.base import ImageRequest
+
+    assert ImageRequest(model_id="m", prompt="p", aspect_ratio="1:1", size=size).size == size
+
+
+@pytest.mark.parametrize("size", [(255, 1024), (1024, 4097), (0, 1024), (-1, 1024)])
+def test_image_request_size_rejects_out_of_range_sides(size: tuple[int, int]) -> None:
+    from app.providers.base import ImageRequest
+
+    with pytest.raises(ValueError, match="size"):
+        ImageRequest(model_id="m", prompt="p", aspect_ratio="1:1", size=size)

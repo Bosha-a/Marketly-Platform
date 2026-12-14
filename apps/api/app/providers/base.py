@@ -19,6 +19,8 @@ _MODEL_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 
 _VALID_ASPECT_RATIOS: frozenset[str] = frozenset({"1:1", "4:5", "1.91:1"})
 _VALID_IMAGE_MIMES: frozenset[str] = frozenset({"image/png", "image/jpeg", "image/webp"})
+_MIN_IMAGE_SIDE = 256
+_MAX_IMAGE_SIDE = 4096
 
 
 def has_valid_image_signature(data: bytes, mime_type: str) -> bool:
@@ -91,6 +93,10 @@ class ImageRequest:
     model_id: str
     prompt: str
     aspect_ratio: AspectRatio
+    # Exact (width, height) for models whose catalog entry has ``size_step``; None means the
+    # provider is asked for ``aspect_ratio`` only. There is deliberately no field for image
+    # bytes, so a brand logo can never be sent to a provider (feature 011, SC-003).
+    size: tuple[int, int] | None = None
 
     def __post_init__(self) -> None:
         if not _MODEL_ID_PATTERN.fullmatch(self.model_id):
@@ -99,6 +105,12 @@ class ImageRequest:
             raise ValueError("ImageRequest.prompt must be 1..20000 characters")
         if self.aspect_ratio not in _VALID_ASPECT_RATIOS:
             raise ValueError("ImageRequest.aspect_ratio must be '1:1', '4:5', or '1.91:1'")
+        if self.size is not None and not all(
+            _MIN_IMAGE_SIDE <= side <= _MAX_IMAGE_SIDE for side in self.size
+        ):
+            raise ValueError(
+                f"ImageRequest.size sides must be {_MIN_IMAGE_SIDE}..{_MAX_IMAGE_SIDE} pixels"
+            )
 
 
 @dataclass(frozen=True, slots=True)

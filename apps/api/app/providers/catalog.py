@@ -65,6 +65,9 @@ class ModelEntry(BaseModel):
     kind: ModelKind
     display_name: str = Field(min_length=1, max_length=60)
     aspect_ratios: tuple[str, ...] = ()
+    # Image models that accept exact pixel sizes: each side is requested rounded up to a
+    # multiple of this step (feature 011, research R2). None means aspect ratio only.
+    size_step: int | None = Field(default=None, ge=1, le=64)
     doc_url: AnyHttpUrl | None = None
     verified_at: date | None = None
     enabled: bool = False
@@ -77,6 +80,8 @@ class ModelEntry(BaseModel):
         if self.kind == ModelKind.TEXT:
             if self.aspect_ratios:
                 raise ValueError("text models must not specify aspect_ratios")
+            if self.size_step is not None:
+                raise ValueError("text models must not specify size_step")
         elif self.kind == ModelKind.IMAGE:
             if not self.aspect_ratios:
                 raise ValueError("image models must specify at least one aspect_ratio")

@@ -38,7 +38,9 @@ async def call_with_retry[T](
         async with asyncio.timeout(deadline_s):
             attempt = 0
             while True:
-                remaining = deadline - time.monotonic()
+                # Cap at deadline_s: with a large monotonic clock value, float rounding in
+                # (start + deadline_s) - now can exceed deadline_s by ~1e-12.
+                remaining = min(deadline_s, deadline - time.monotonic())
                 if remaining <= 0:
                     timed_out = True
                     break

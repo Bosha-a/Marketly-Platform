@@ -479,6 +479,7 @@ export interface components {
             image_width: number | null;
             /** Is Favorite */
             is_favorite: boolean;
+            logo_overlay?: components["schemas"]["LogoOverlay"] | null;
             /** Original Caption */
             original_caption: string;
             platform: components["schemas"]["Platform"];

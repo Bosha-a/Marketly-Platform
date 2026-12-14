@@ -49,6 +49,10 @@ MODEL_PROVIDER_MISMATCH: Final = "model.provider_mismatch"
 BRAND_KIT_NOT_FOUND: Final = "brand_kit.not_found"
 BRAND_KIT_LIMIT_REACHED: Final = "brand_kit.limit_reached"
 BRAND_KIT_NAME_TAKEN: Final = "brand_kit.name_taken"
+BRAND_KIT_LOGO_MISSING: Final = "brand_kit.logo_missing"
+BRAND_KIT_LOGO_MISSING_MESSAGE: Final = (
+    "This Brand Kit doesn't have the selected logo. Upload it or choose another logo."
+)
 ASSET_TOO_LARGE: Final = "asset.too_large"
 ASSET_UNSUPPORTED_TYPE: Final = "asset.unsupported_type"
 ASSET_NOT_FOUND: Final = "asset.not_found"
@@ -89,6 +93,7 @@ ERROR_CODE_CATALOG: tuple[str, ...] = (
     BRAND_KIT_NOT_FOUND,
     BRAND_KIT_LIMIT_REACHED,
     BRAND_KIT_NAME_TAKEN,
+    BRAND_KIT_LOGO_MISSING,
     ASSET_TOO_LARGE,
     ASSET_UNSUPPORTED_TYPE,
     ASSET_NOT_FOUND,

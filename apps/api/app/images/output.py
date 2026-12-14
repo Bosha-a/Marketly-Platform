@@ -29,9 +29,22 @@ class GeneratedImage:
 
 ImagePipeline = Callable[[bytes], GeneratedImage]
 
+_DECODE_ERRORS = (
+    Image.DecompressionBombError,
+    UnidentifiedImageError,
+    OSError,
+    SyntaxError,
+    EOFError,
+    ValueError,
+)
 
-def normalize_generated(data: bytes) -> GeneratedImage:
-    """Decode provider image bytes, strip metadata, and re-encode as PNG."""
+
+def decode_generated(data: bytes) -> tuple[Image.Image, bytes | None]:
+    """Decode provider image bytes into a metadata-free RGB/RGBA/L image and its ICC profile.
+
+    The image is fully loaded and detached from ``data``. Bad or oversized input raises
+    ``UnsupportedImageTypeError``.
+    """
     if not data:
         raise UnsupportedImageTypeError("Generated image payload is empty.")
 
@@ -59,23 +72,27 @@ def normalize_generated(data: bytes) -> GeneratedImage:
                 prepared = prepared.convert("RGB")
                 icc_profile = None
             prepared.info = {k: v for k, v in prepared.info.items() if k in _KEPT_INFO_KEYS}
-
-            out_buf = io.BytesIO()
-            save_kwargs: dict[str, Any] = {"format": "PNG", "optimize": True}
-            if isinstance(icc_profile, bytes) and icc_profile:
-                save_kwargs["icc_profile"] = icc_profile
-            prepared.save(out_buf, **save_kwargs)
-            encoded = out_buf.getvalue()
+            prepared.load()
     except UnsupportedImageTypeError:
         raise
-    except (
-        Image.DecompressionBombError,
-        UnidentifiedImageError,
-        OSError,
-        SyntaxError,
-        EOFError,
-        ValueError,
-    ) as exc:
+    except _DECODE_ERRORS as exc:
         raise UnsupportedImageTypeError("Could not decode generated image.") from exc
 
-    return GeneratedImage(png=encoded, width=out_w, height=out_h)
+    icc = icc_profile if isinstance(icc_profile, bytes) and icc_profile else None
+    return prepared, icc
+
+
+def encode_png(image: Image.Image, icc_profile: bytes | None = None) -> GeneratedImage:
+    """Encode ``image`` as PNG, keeping only its ICC profile."""
+    out_buf = io.BytesIO()
+    save_kwargs: dict[str, Any] = {"format": "PNG", "optimize": True}
+    if icc_profile:
+        save_kwargs["icc_profile"] = icc_profile
+    image.save(out_buf, **save_kwargs)
+    return GeneratedImage(png=out_buf.getvalue(), width=image.width, height=image.height)
+
+
+def normalize_generated(data: bytes) -> GeneratedImage:
+    """Decode provider image bytes, strip metadata, and re-encode as PNG."""
+    image, icc_profile = decode_generated(data)
+    return encode_png(image, icc_profile)

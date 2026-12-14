@@ -105,6 +105,7 @@ class ContentService:
                 "versions": [],
                 "created_at": created_at,
                 "updated_at": _parse_utc(row["updated_at"]),
+                "logo_overlay": (row.get("generations") or {}).get("logo_overlay"),
             }
         )
 

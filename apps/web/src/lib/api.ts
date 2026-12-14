@@ -4,6 +4,35 @@ import { getPublicEnv } from "@/lib/env";
 import { createBrowserSupabase } from "@/lib/supabase/browser";
 
 const REFRESH_LEEWAY_SECONDS = 60;
+let suppressAuthRedirectCount = 0;
+
+/**
+ * Run `fn` without the automatic sign-in redirect on `401 auth.*`, so the caller can refresh the
+ * session and retry once itself. The counter is module-wide: any other request that gets a 401
+ * while `fn` is in flight is not redirected either. Keep `fn` to the single request being retried.
+ */
+export async function withSuppressAuthRedirect<T>(fn: () => Promise<T>): Promise<T> {
+  suppressAuthRedirectCount += 1;
+  try {
+    return await fn();
+  } finally {
+    suppressAuthRedirectCount = Math.max(0, suppressAuthRedirectCount - 1);
+  }
+}
+
+/**
+ * Force a session refresh. Returns the new access token, or `null` when the session can't be
+ * renewed. It doesn't redirect: the caller decides (for example `GenerateForm` sends the user
+ * to sign-in), so a failed refresh never triggers two redirects.
+ */
+export async function refreshAccessToken(): Promise<string | null> {
+  const supabase = createBrowserSupabase();
+  const { data, error } = await supabase.auth.refreshSession();
+  if (error || !data.session) {
+    return null;
+  }
+  return data.session.access_token;
+}
 
 export function redirectToSignIn(): void {
   if (typeof window === "undefined") {
@@ -44,7 +73,10 @@ api.use({
       try {
         const body = (await response.clone().json()) as { error?: { code?: string } };
         const code = body.error?.code;
-        if (code === "auth.token_expired" || code === "auth.invalid_token") {
+        if (
+          suppressAuthRedirectCount === 0 &&
+          (code === "auth.token_expired" || code === "auth.invalid_token")
+        ) {
           redirectToSignIn();
         }
       } catch {

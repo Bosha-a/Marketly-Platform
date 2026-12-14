@@ -255,6 +255,9 @@ class GeminiAdapter:
         timeout_s: float,
     ) -> ImageResult:
         """Generate an image using Gemini ``generateContent`` with image config."""
+        if req.size is not None:
+            # The catalog never gives a Gemini model a size_step, so this is a programming error.
+            raise ValueError("Gemini image models take an aspect ratio, not a size")
         payload = await self._request(
             "POST",
             f"/models/{req.model_id}:generateContent",
