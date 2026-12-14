@@ -36,6 +36,9 @@ provider = "openai"
 kind = "image"
 display_name = "GPT Image 2.5 Flare"
 aspect_ratios = ["1:1", "4:5", "1.91:1"]
+# Accepts any WxH with sides divisible by 16 (feature 011, research R2). Unconfirmed by the
+# live suite, which is one more reason the model stays disabled.
+size_step = 16
 doc_url = "https://platform.openai.com/docs/models"
 # Disabled until live suite verifies image generation across all supported ratios.
 enabled = false

@@ -34,6 +34,7 @@ provider = "openai"
 kind = "image"
 display_name = "Fake OpenAI Image"
 aspect_ratios = ["1:1", "4:5", "1.91:1"]
+size_step = 16
 doc_url = "https://example.com/docs/fake-openai-image"
 verified_at = 2026-12-01
 enabled = true

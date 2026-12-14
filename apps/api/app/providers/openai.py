@@ -194,7 +194,11 @@ class OpenAIAdapter:
             json_body={
                 "model": req.model_id,
                 "prompt": req.prompt,
-                "size": _IMAGE_SIZE_MAP[req.aspect_ratio],
+                "size": (
+                    f"{req.size[0]}x{req.size[1]}"
+                    if req.size is not None
+                    else _IMAGE_SIZE_MAP[req.aspect_ratio]
+                ),
                 # The adapter accepts PNG only, so ask for it rather than rely on a default.
                 "output_format": "png",
             },

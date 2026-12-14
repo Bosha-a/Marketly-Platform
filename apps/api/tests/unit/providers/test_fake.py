@@ -110,3 +110,18 @@ async def test_fake_adapter_json_echo_long_caption_and_bad_json() -> None:
     bad_res = await adapter.generate_caption(_fake_key("fake-bad-json"), req, timeout_s=5.0)
     with pytest.raises(json.JSONDecodeError):
         json.loads(bad_res.text)
+
+
+@pytest.mark.parametrize(
+    ("size", "expected"),
+    [((1088, 1360), (1088, 1360)), ((1200, 640), (1200, 640)), (None, (1024, 1024))],
+)
+async def test_fake_generate_image_honors_requested_size(
+    size: tuple[int, int] | None, expected: tuple[int, int]
+) -> None:
+    req = ImageRequest(model_id="fake-image", prompt="cat", aspect_ratio="4:5", size=size)
+    result = await FakeAdapter(Provider.OPENAI).generate_image(
+        _fake_key("fake-ok"), req, timeout_s=5.0
+    )
+    # IHDR width and height sit at bytes 16..24 of a PNG.
+    assert struct.unpack(">II", result.data[16:24]) == expected

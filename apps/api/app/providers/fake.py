@@ -39,10 +39,8 @@ def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
     return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
 
 
-@lru_cache(maxsize=1)
-def _build_solid_png_1024() -> bytes:
-    width = 1024
-    height = 1024
+@lru_cache(maxsize=8)
+def _build_solid_png(width: int = 1024, height: int = 1024) -> bytes:
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
     row = b"\x00" + (b"\x22\x88\xee" * width)
     idat = zlib.compress(row * height, level=6)
@@ -135,7 +133,7 @@ class FakeAdapter:
                 detail="simulated fake image generation failure",
             )
         return ImageResult(
-            data=_build_solid_png_1024(),
+            data=_build_solid_png(*(req.size or (1024, 1024))),
             mime_type="image/png",
             usage=Usage(input_tokens=16, output_tokens=256),
         )

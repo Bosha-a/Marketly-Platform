@@ -404,3 +404,102 @@ async def test_finish_with_unknown_outcome_keeps_image_only_if_committed(committ
         assert storage.removals == []
     else:
         assert storage.removals == [[uploaded_path]]
+
+
+class _RecordingImageAdapter:
+    """FakeAdapter wrapper that records every ImageRequest it receives."""
+
+    def __init__(self, provider: Provider) -> None:
+        self._inner = FakeAdapter(provider)
+        self.provider = provider
+        self.image_requests: list[ImageRequest] = []
+
+    async def verify_credentials(self, key: SecretStr, *, timeout_s: float) -> None:
+        await self._inner.verify_credentials(key, timeout_s=timeout_s)
+
+    async def generate_caption(
+        self, key: SecretStr, req: CaptionRequest, *, timeout_s: float
+    ) -> Any:
+        return await self._inner.generate_caption(key, req, timeout_s=timeout_s)
+
+    async def generate_image(self, key: SecretStr, req: ImageRequest, *, timeout_s: float) -> Any:
+        self.image_requests.append(req)
+        return await self._inner.generate_image(key, req, timeout_s=timeout_s)
+
+
+def _image_entry(size_step: int | None) -> Any:
+    from app.providers.catalog import ModelEntry
+    from app.schemas.models import ModelKind
+
+    return ModelEntry(
+        id="fake-image-openai",
+        provider=Provider.OPENAI,
+        kind=ModelKind.IMAGE,
+        display_name="Fake OpenAI Image",
+        aspect_ratios=("1:1", "4:5", "1.91:1"),
+        size_step=size_step,
+    )
+
+
+@pytest.mark.parametrize(
+    ("platform", "requested", "saved"),
+    [
+        ("instagram", (1088, 1360), (1080, 1350)),
+        ("facebook", (1088, 1088), (1080, 1080)),
+        ("linkedin", (1200, 640), (1200, 627)),
+    ],
+)
+async def test_exact_size_model_is_asked_for_rounded_size_and_saves_platform_size(
+    platform: str, requested: tuple[int, int], saved: tuple[int, int]
+) -> None:
+    user_id = uuid4()
+    gen = {**_sample_gen(user_id), "platform": platform, "provider": "openai"}
+    repo = InMemoryGenerationRepo(gen)
+    storage = FakeStorage()
+    adapter = _RecordingImageAdapter(Provider.OPENAI)
+
+    await run_generation(
+        gen,
+        api_key=SecretStr("fake-ok-key-123456"),
+        key_revision=uuid4(),
+        adapter=adapter,  # type: ignore[arg-type]
+        repo=repo,  # type: ignore[arg-type]
+        storage=storage,  # type: ignore[arg-type]
+        credentials=FakeCredentials(),
+        image_model_entry=_image_entry(size_step=16),
+    )
+
+    assert [r.size for r in adapter.image_requests] == [requested]
+    _, png, _ = storage.uploads[0]
+    from io import BytesIO
+
+    from PIL import Image
+
+    with Image.open(BytesIO(png)) as stored:
+        assert stored.size == saved
+    status, _, content = repo.finish_calls[0]
+    assert status == "succeeded"
+    assert content is not None
+    assert (content["image_width"], content["image_height"]) == saved
+
+
+async def test_without_a_catalog_entry_the_runner_asks_for_the_ratio_only() -> None:
+    user_id = uuid4()
+    gen = _sample_gen(user_id)  # instagram
+    repo = InMemoryGenerationRepo(gen)
+    adapter = _RecordingImageAdapter(Provider.GEMINI)
+
+    await run_generation(
+        gen,
+        api_key=SecretStr("fake-ok-key-123456"),
+        key_revision=uuid4(),
+        adapter=adapter,  # type: ignore[arg-type]
+        repo=repo,  # type: ignore[arg-type]
+        storage=FakeStorage(),  # type: ignore[arg-type]
+        credentials=FakeCredentials(),
+    )
+
+    assert [(r.aspect_ratio, r.size) for r in adapter.image_requests] == [("4:5", None)]
+    _, _, content = repo.finish_calls[0]
+    assert content is not None
+    assert (content["image_width"], content["image_height"]) == (1080, 1350)

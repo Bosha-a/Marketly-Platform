@@ -333,3 +333,20 @@ async def test_gemini_maps_bad_response() -> None:
         with pytest.raises(ProviderError) as exc_sig:
             await GeminiAdapter(client).generate_image(key, img_req, timeout_s=5.0)
         assert exc_sig.value.code == "provider.bad_response"
+
+
+async def test_gemini_generate_image_refuses_exact_size_before_any_call() -> None:
+    img_req = ImageRequest(
+        model_id="gemini-2.5-flash-image",
+        prompt="Minimalist studio bottle photo",
+        aspect_ratio="4:5",
+        size=(1088, 1360),
+    )
+    async with (
+        httpx.AsyncClient(follow_redirects=False) as client,
+        respx.mock(assert_all_called=False) as mock,
+    ):
+        route = mock.post(url__regex=r".*generativelanguage.*")
+        with pytest.raises(ValueError, match="aspect ratio"):
+            await GeminiAdapter(client).generate_image(_gemini_key(), img_req, timeout_s=30.0)
+        assert not route.called

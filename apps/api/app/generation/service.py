@@ -180,6 +180,9 @@ class GenerationService:
                 repo=GenerationRepo(job_db, self._user.id),
                 storage=UserGeneratedStorage(job_db),
                 credentials=self._credentials,
+                image_model_entry=(
+                    self._registry.get(str(row["image_model"])) if row["image_model"] else None
+                ),
             )
         finally:
             await job_db.aclose()

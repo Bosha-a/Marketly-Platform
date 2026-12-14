@@ -401,3 +401,44 @@ def test_create_app_fails_on_broken_catalog_path(
             create_app(_make_settings(fake_providers=False))
     finally:
         clear_registry_cache()
+
+
+def _entry(**overrides: object) -> ModelEntry:
+    base: dict[str, object] = {
+        "id": "some-image-model",
+        "provider": Provider.OPENAI,
+        "kind": ModelKind.IMAGE,
+        "display_name": "Some Image",
+        "aspect_ratios": ("1:1",),
+    }
+    base.update(overrides)
+    return ModelEntry.model_validate(base)
+
+
+@pytest.mark.parametrize("step", [1, 16, 64])
+def test_size_step_accepted_on_image_models(step: int) -> None:
+    assert _entry(size_step=step).size_step == step
+
+
+def test_size_step_defaults_to_none() -> None:
+    assert _entry().size_step is None
+
+
+@pytest.mark.parametrize("step", [0, 65, -16])
+def test_size_step_out_of_range_rejected(step: int) -> None:
+    with pytest.raises(ValidationError):
+        _entry(size_step=step)
+
+
+def test_size_step_rejected_on_text_models() -> None:
+    with pytest.raises(ValidationError):
+        _entry(kind=ModelKind.TEXT, aspect_ratios=(), size_step=16)
+
+
+@pytest.mark.parametrize("fake", [False, True])
+def test_catalog_size_steps_only_on_openai_image_models(fake: bool) -> None:
+    path = catalog_mod.CATALOG_DIR / ("models.fake.toml" if fake else "models.toml")
+    registry = ModelRegistry.load(path, fake=fake)
+    steps = {entry.id: entry.size_step for entry in registry.all() if entry.size_step}
+    expected_id = "fake-image-openai" if fake else "gpt-image-2.5-flare"
+    assert steps == {expected_id: 16}

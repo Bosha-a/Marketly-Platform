@@ -286,3 +286,23 @@ async def test_openai_maps_bad_response() -> None:
         with pytest.raises(ProviderError) as exc_img_sig:
             await OpenAIAdapter(client).generate_image(key, img_req, timeout_s=5.0)
         assert exc_img_sig.value.code == "provider.bad_response"
+
+
+async def test_openai_generate_image_sends_exact_size_when_set() -> None:
+    img_req = ImageRequest(
+        model_id="gpt-image-1",
+        prompt="Editorial coffee flatlay",
+        aspect_ratio="4:5",
+        size=(1088, 1360),
+    )
+    encoded = base64.b64encode(_PNG_BYTES).decode("ascii")
+    async with (
+        httpx.AsyncClient(follow_redirects=False) as client,
+        respx.mock(assert_all_called=True) as mock,
+    ):
+        route = mock.post("https://api.openai.com/v1/images/generations").mock(
+            return_value=httpx.Response(200, json={"data": [{"b64_json": encoded}]})
+        )
+        await OpenAIAdapter(client).generate_image(_openai_key(), img_req, timeout_s=30.0)
+
+    assert json.loads(route.calls[0].request.content)["size"] == "1088x1360"

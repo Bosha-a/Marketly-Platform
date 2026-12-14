@@ -60,6 +60,7 @@ class RecordedCall:
     method: str
     model_id: str | None
     aspect_ratio: str | None = None
+    size: tuple[int, int] | None = None
 
 
 @dataclass
@@ -110,6 +111,7 @@ class RecordingAdapter:
                 "generate_image",
                 req.model_id,
                 aspect_ratio=req.aspect_ratio,
+                size=req.size,
             )
         )
         if self._state.on_image is not None:

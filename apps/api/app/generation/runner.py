@@ -6,6 +6,7 @@ import asyncio
 import logging
 from collections.abc import Coroutine
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any, Protocol
 from uuid import UUID, uuid4
 
@@ -21,7 +22,8 @@ from app.errors import (
     PROVIDER_INVALID_CREDENTIALS,
 )
 from app.generation.captions import fit_caption, parse_caption
-from app.images.output import GeneratedImage, ImagePipeline, normalize_generated
+from app.images.compose import compose_for_platform, request_size_for
+from app.images.output import GeneratedImage, ImagePipeline
 from app.images.sanitize import UnsupportedImageTypeError
 from app.prompts import PROMPT_VERSION
 from app.prompts.builder import (
@@ -29,7 +31,7 @@ from app.prompts.builder import (
     build_image_prompt,
     max_output_chars_for_platform,
 )
-from app.providers import ProviderError, call_with_retry, error_body
+from app.providers import ModelEntry, ProviderError, call_with_retry, error_body
 from app.providers.base import CaptionRequest, ImageRequest, ProviderAdapter
 from app.repositories.generations import GenerationRepo, TerminalStatus
 from app.schemas.brand_kits import Platform
@@ -163,9 +165,14 @@ async def run_generation(
     repo: GenerationRepo,
     storage: GeneratedImageStorage,
     credentials: Any,
-    image_pipeline: ImagePipeline = normalize_generated,
+    image_model_entry: ModelEntry | None = None,
+    image_pipeline: ImagePipeline | None = None,
 ) -> None:
     """Execute caption, optional image, and atomic persistence for one generation row.
+
+    ``image_model_entry`` is the image model's catalog entry: with a ``size_step`` the provider
+    is asked for exact pixels, otherwise (or when it's None) for the platform's aspect ratio.
+    ``image_pipeline`` defaults to fitting the result to the platform size (feature 011).
 
     Any unexpected exception (not cancellation) marks the row ``failed`` with
     ``internal.error`` so it never stays ``running`` until the 012 sweeper, then
@@ -181,6 +188,7 @@ async def run_generation(
             repo=repo,
             storage=storage,
             credentials=credentials,
+            image_model_entry=image_model_entry,
             image_pipeline=image_pipeline,
         )
     except Exception:
@@ -205,7 +213,8 @@ async def _run_generation_steps(
     repo: GenerationRepo,
     storage: GeneratedImageStorage,
     credentials: Any,
-    image_pipeline: ImagePipeline,
+    image_model_entry: ModelEntry | None,
+    image_pipeline: ImagePipeline | None,
 ) -> None:
     gen_id = UUID(str(gen["id"]))
     user_id = UUID(str(gen["user_id"]))
@@ -253,12 +262,21 @@ async def _run_generation_steps(
     if gen["output"] == "caption_and_image":
         if not await repo.mark_running(gen_id, "image"):
             return
+        size_req = request_size_for(
+            platform,
+            aspect_ratios=(
+                image_model_entry.aspect_ratios if image_model_entry else (spec.aspect_ratio,)
+            ),
+            size_step=image_model_entry.size_step if image_model_entry else None,
+        )
         img_prompt = build_image_prompt(gen, kit_snapshot, spec.aspect_ratio)
         img_req = ImageRequest(
             model_id=str(gen["image_model"]),
             prompt=img_prompt,
-            aspect_ratio=spec.aspect_ratio,
+            aspect_ratio=size_req.aspect_ratio,
+            size=size_req.size,
         )
+        pipeline: ImagePipeline = image_pipeline or partial(compose_for_platform, platform=platform)
 
         async def _image_call(remaining_s: float) -> Any:
             return await adapter.generate_image(api_key, img_req, timeout_s=remaining_s)
@@ -268,7 +286,7 @@ async def _run_generation_steps(
             img_result = await call_with_retry(_image_call, deadline_s=150.0)
             if await repo.is_canceled(gen_id):
                 return
-            generated_img = await anyio.to_thread.run_sync(image_pipeline, img_result.data)
+            generated_img = await anyio.to_thread.run_sync(pipeline, img_result.data)
         except ProviderError as err:
             if await repo.is_canceled(gen_id):
                 return
