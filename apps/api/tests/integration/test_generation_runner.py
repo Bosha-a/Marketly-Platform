@@ -71,8 +71,8 @@ def _gen_body(kit_id: str, **overrides: Any) -> dict[str, Any]:
         "brand_kit_id": kit_id,
         "platform": "instagram",
         "provider": "gemini",
-        "text_model": "fake-gemini-text",
-        "image_model": "fake-gemini-image",
+        "text_model": "fake-text-gemini",
+        "image_model": "fake-image-gemini",
         "brief": "Summer espresso collection launch for coffee lovers.",
         "goal": "awareness",
         "call_to_action": "Visit our shop",
@@ -242,16 +242,16 @@ async def test_only_requested_models_called(
                 kit_id,
                 platform="linkedin",
                 provider="openai",
-                text_model="fake-openai-text",
-                image_model="fake-openai-image",
+                text_model="fake-text-openai",
+                image_model="fake-image-openai",
             ),
         )
         assert res.status_code == 202
         final = await wait_terminal(client, user_a.token, res.json()["id"])
         assert final["status"] == "succeeded"
         assert [(c.provider, c.method, c.model_id, c.aspect_ratio) for c in recorder.calls] == [
-            (Provider.OPENAI, "generate_caption", "fake-openai-text", None),
-            (Provider.OPENAI, "generate_image", "fake-openai-image", "1.91:1"),
+            (Provider.OPENAI, "generate_caption", "fake-text-openai", None),
+            (Provider.OPENAI, "generate_image", "fake-image-openai", "1.91:1"),
         ]
 
 
@@ -702,7 +702,7 @@ async def test_invalid_key_during_job_marks_credential_invalid(
         assert final["error"]["code"] == "provider.invalid_credentials"
 
         creds = (await client.get("/api/v1/credentials", headers=_auth(user_a.token))).json()
-        gemini_cred = next(item for item in creds if item["provider"] == "gemini")
+        gemini_cred = next(item for item in creds["items"] if item["provider"] == "gemini")
         assert gemini_cred["status"] == "invalid"
         assert gemini_cred["last_error_code"] == "provider.invalid_credentials"
 

@@ -110,4 +110,42 @@ describe("web API client and session token helper", () => {
 
     expect(assignMock).toHaveBeenCalledWith("/sign-in?next=%2Fsettings");
   });
+
+  it("refreshAccessToken returns the new token, or null without redirecting so the caller decides", async () => {
+    refreshSessionMock
+      .mockResolvedValueOnce({ data: { session: { access_token: "renewed" } }, error: null })
+      .mockResolvedValueOnce({ data: { session: null }, error: new Error("refresh failed") });
+
+    const { refreshAccessToken } = await import("./api");
+
+    expect(await refreshAccessToken()).toBe("renewed");
+    expect(await refreshAccessToken()).toBeNull();
+    expect(assignMock).not.toHaveBeenCalled();
+  });
+
+  it("does not redirect on 401 auth.token_expired inside withSuppressAuthRedirect", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    getSessionMock.mockResolvedValue({
+      data: { session: { access_token: "expired-on-server", expires_at: now + 300 } },
+    });
+    globalThis.fetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              code: "auth.token_expired",
+              message: "Your session has expired. Sign in again.",
+              details: {},
+              request_id: "6f1c1a8e-3f0e-4c38-9a0e-2a8f4b1d9c11",
+            },
+          }),
+          { status: 401, headers: { "Content-Type": "application/json" } },
+        ),
+    ) as typeof fetch;
+
+    const { api, withSuppressAuthRedirect } = await import("./api");
+    await withSuppressAuthRedirect(() => api.GET("/api/v1/me"));
+
+    expect(assignMock).not.toHaveBeenCalled();
+  });
 });

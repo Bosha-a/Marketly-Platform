@@ -59,8 +59,8 @@ def _valid_body(kit_id: str, **overrides: Any) -> dict[str, Any]:
         "brand_kit_id": kit_id,
         "platform": "instagram",
         "provider": "gemini",
-        "text_model": "fake-gemini-text",
-        "image_model": "fake-gemini-image",
+        "text_model": "fake-text-gemini",
+        "image_model": "fake-image-gemini",
         "brief": "Launch our new espresso blend this Friday morning.",
         "goal": "promotion",
         "call_to_action": "Order online today",
@@ -204,8 +204,8 @@ async def test_selection_stored_verbatim_and_prompt_version_recorded_202(
         kit_a,
         platform="linkedin",
         provider="openai",
-        text_model="fake-openai-text",
-        image_model="fake-openai-image",
+        text_model="fake-text-openai",
+        image_model="fake-image-openai",
     )
     res = await api.post("/api/v1/generations", headers=_auth(user_a.token), json=body)
     assert res.status_code == 202
@@ -216,8 +216,8 @@ async def test_selection_stored_verbatim_and_prompt_version_recorded_202(
     assert created["stage"] is None
     assert created["content_id"] is None
     assert created["provider"] == "openai"
-    assert created["text_model"] == "fake-openai-text"
-    assert created["image_model"] == "fake-openai-image"
+    assert created["text_model"] == "fake-text-openai"
+    assert created["image_model"] == "fake-image-openai"
 
     from pydantic import SecretStr
 
