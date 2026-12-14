@@ -503,3 +503,132 @@ async def test_without_a_catalog_entry_the_runner_asks_for_the_ratio_only() -> N
     _, _, content = repo.finish_calls[0]
     assert content is not None
     assert (content["image_width"], content["image_height"]) == (1080, 1350)
+
+
+# --- logo overlay (feature 011, US2) ---------------------------------------------------------
+
+
+def _red_logo_png() -> bytes:
+    from io import BytesIO
+
+    from PIL import Image
+
+    buf = BytesIO()
+    Image.new("RGBA", (200, 200), (255, 0, 0, 255)).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+class _FakeLogoSource:
+    def __init__(self, data: bytes | None, log: list[str]) -> None:
+        self._data = data
+        self._log = log
+        self.fetches: list[tuple[UUID, str, str]] = []
+
+    async def fetch(self, kit_id: UUID, kind: str, storage_path: str) -> bytes | None:
+        self._log.append("fetch")
+        self.fetches.append((kit_id, kind, storage_path))
+        return self._data
+
+
+class _OrderedAdapter(_RecordingImageAdapter):
+    def __init__(self, provider: Provider, log: list[str]) -> None:
+        super().__init__(provider)
+        self._log = log
+
+    async def generate_image(self, key: SecretStr, req: ImageRequest, *, timeout_s: float) -> Any:
+        self._log.append("generate_image")
+        return await super().generate_image(key, req, timeout_s=timeout_s)
+
+
+def _overlay_gen(user_id: UUID) -> dict[str, Any]:
+    gen = _sample_gen(user_id)
+    gen["logo_overlay"] = {"logo": "primary", "position": "bottom_right"}
+    gen["brand_kit_snapshot"] = {
+        **gen["brand_kit_snapshot"],
+        "logos": [{"kind": "primary", "storage_path": f"{user_id}/brand-kits/k/primary.png"}],
+    }
+    return gen
+
+
+async def _run_overlay(gen: dict[str, Any], logo: bytes | None) -> tuple[Any, ...]:
+    log: list[str] = []
+    repo = InMemoryGenerationRepo(gen)
+    storage = FakeStorage()
+    adapter = _OrderedAdapter(Provider.GEMINI, log)
+    source = _FakeLogoSource(logo, log)
+    await run_generation(
+        gen,
+        api_key=SecretStr("fake-ok-key-123456"),
+        key_revision=uuid4(),
+        adapter=adapter,  # type: ignore[arg-type]
+        repo=repo,  # type: ignore[arg-type]
+        storage=storage,  # type: ignore[arg-type]
+        credentials=FakeCredentials(),
+        logo_source=source,
+    )
+    return repo, storage, adapter, source, log
+
+
+async def test_overlay_fetches_the_snapshot_logo_before_the_image_call() -> None:
+    user_id = uuid4()
+    gen = _overlay_gen(user_id)
+    repo, storage, _, source, log = await _run_overlay(gen, _red_logo_png())
+
+    assert log == ["fetch", "generate_image"]
+    kit_id = UUID(gen["brand_kit_snapshot"]["id"])
+    assert source.fetches == [(kit_id, "primary", f"{user_id}/brand-kits/k/primary.png")]
+    status, error, content = repo.finish_calls[0]
+    assert (status, error) == ("succeeded", None)
+    from io import BytesIO
+
+    from PIL import Image
+
+    with Image.open(BytesIO(storage.uploads[0][1])) as stored:
+        assert stored.convert("RGB").getpixel((1032, 1302)) == (255, 0, 0)
+    assert content is not None
+
+
+@pytest.mark.parametrize("logo", [None, b"not an image"], ids=["gone", "undecodable"])
+async def test_missing_or_bad_logo_saves_caption_and_skips_the_image_call(
+    logo: bytes | None,
+) -> None:
+    gen = _overlay_gen(uuid4())
+    repo, storage, adapter, _, log = await _run_overlay(gen, logo)
+
+    assert "generate_image" not in log
+    assert adapter.image_requests == []
+    assert storage.uploads == []
+    assert len(repo.finish_calls) == 1
+    status, error, content = repo.finish_calls[0]
+    assert status == "partially_succeeded"
+    assert error is not None
+    assert error["code"] == "brand_kit.logo_missing"
+    assert error["details"] == {"logo": "primary"}
+    assert content is not None
+    assert content["caption"]
+    assert content["image_path"] is None
+
+
+async def test_overlay_without_the_kind_in_the_snapshot_is_logo_missing() -> None:
+    gen = _overlay_gen(uuid4())
+    gen["brand_kit_snapshot"]["logos"] = []
+    repo, _, adapter, source, _ = await _run_overlay(gen, _red_logo_png())
+
+    assert source.fetches == []
+    assert adapter.image_requests == []
+    status, error, _ = repo.finish_calls[0]
+    assert status == "partially_succeeded"
+    assert error is not None and error["code"] == "brand_kit.logo_missing"
+
+
+async def test_image_request_never_carries_bytes_sc003() -> None:
+    import dataclasses
+
+    gen = _overlay_gen(uuid4())
+    _, _, adapter, _, _ = await _run_overlay(gen, _red_logo_png())
+
+    assert len(adapter.image_requests) == 1
+    for f in dataclasses.fields(adapter.image_requests[0]):
+        value = getattr(adapter.image_requests[0], f.name)
+        assert not isinstance(value, bytes | bytearray | memoryview), f.name
+        assert value is None or isinstance(value, str | tuple)

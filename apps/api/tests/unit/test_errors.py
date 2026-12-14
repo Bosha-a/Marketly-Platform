@@ -15,6 +15,8 @@ from app.errors import (
     ASSET_TOO_LARGE,
     ASSET_UNSUPPORTED_TYPE,
     BRAND_KIT_LIMIT_REACHED,
+    BRAND_KIT_LOGO_MISSING,
+    BRAND_KIT_LOGO_MISSING_MESSAGE,
     BRAND_KIT_NAME_TAKEN,
     BRAND_KIT_NOT_FOUND,
     CREDENTIALS_BAD_FORMAT,
@@ -210,6 +212,12 @@ def test_error_code_catalog_constants_match_schema_pattern() -> None:
     assert BRAND_KIT_NOT_FOUND == "brand_kit.not_found"
     assert BRAND_KIT_LIMIT_REACHED == "brand_kit.limit_reached"
     assert BRAND_KIT_NAME_TAKEN == "brand_kit.name_taken"
+    # Feature 011: an overlay names a logo the kit doesn't have.
+    assert BRAND_KIT_LOGO_MISSING == "brand_kit.logo_missing"
+    assert BRAND_KIT_LOGO_MISSING in ERROR_CODE_CATALOG
+    assert BRAND_KIT_LOGO_MISSING_MESSAGE == (
+        "This Brand Kit doesn't have the selected logo. Upload it or choose another logo."
+    )
     for expected_asset_code in (
         ASSET_TOO_LARGE,
         ASSET_UNSUPPORTED_TYPE,

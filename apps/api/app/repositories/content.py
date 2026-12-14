@@ -16,7 +16,16 @@ class ContentRepo:
         self._user_id = user_id
 
     async def get(self, content_id: UUID) -> dict[str, Any] | None:
-        """Fetch a single content item by ID, returning None if absent or hidden by RLS."""
-        resp = await self._db.table("content_items").select("*").eq("id", str(content_id)).execute()
+        """Fetch a single content item by ID, returning None if absent or hidden by RLS.
+
+        The linked generation's ``logo_overlay`` is embedded under ``generations`` through the
+        composite (generation_id, user_id) foreign key, so RLS applies to both tables.
+        """
+        resp = (
+            await self._db.table("content_items")
+            .select("*, generations(logo_overlay)")
+            .eq("id", str(content_id))
+            .execute()
+        )
         rows = cast(list[dict[str, Any]], resp.data)
         return dict(rows[0]) if rows else None

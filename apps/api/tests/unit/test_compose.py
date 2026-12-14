@@ -11,9 +11,13 @@ from PIL import Image
 
 from app.domain.platforms import PLATFORMS
 from app.images.compose import (
+    Corner,
+    LogoInput,
+    LogoUnavailableError,
     SizeRequest,
     compose_for_platform,
     fit_to_platform,
+    overlay_logo,
     request_size_for,
 )
 from app.schemas.brand_kits import Platform
@@ -152,5 +156,110 @@ def test_compose_is_fast_enough() -> None:
     for _ in range(5):
         start = time.perf_counter()
         compose_for_platform(data, platform=Platform.FACEBOOK, logo=None)
+        durations.append(time.perf_counter() - start)
+    assert statistics.median(durations) < 0.3
+
+
+# --- overlay_logo (FR-004, FR-005; GEN-AC10) -------------------------------------------------
+
+RED = (255, 0, 0, 255)
+WHITE = (255, 255, 255, 255)
+
+
+def _white(width: int, height: int) -> Image.Image:
+    return Image.new("RGBA", (width, height), WHITE)
+
+
+def _logo_png(width: int, height: int, color: tuple[int, int, int, int] = RED) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGBA", (width, height), color).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_overlay_pinned_example_bottom_right() -> None:
+    out = overlay_logo(_white(1080, 1350), Image.new("RGBA", (100, 100), RED), "bottom_right")
+    # Logo 162 × 162 (15 % of 1080) at x 875..1036, y 1145..1306 (margin 43 = 4 % of 1080).
+    assert out.getpixel((1032, 1302)) == RED
+    assert out.getpixel((875, 1145)) == RED
+    assert out.getpixel((874, 1145)) == WHITE
+    assert out.getpixel((1037, 1306)) == WHITE
+    assert out.getpixel((5, 5)) == WHITE
+    assert out.getpixel((1079, 1349)) == WHITE
+
+
+@pytest.mark.parametrize(
+    ("position", "inside", "outside"),
+    [
+        ("top_left", (47, 47), (1032, 1302)),
+        ("top_right", (1032, 47), (47, 1302)),
+        ("bottom_left", (47, 1302), (1032, 47)),
+    ],
+)
+def test_overlay_other_corners_mirror_the_pinned_example(
+    position: Corner, inside: tuple[int, int], outside: tuple[int, int]
+) -> None:
+    out = overlay_logo(_white(1080, 1350), Image.new("RGBA", (100, 100), RED), position)
+    assert out.getpixel(inside) == RED
+    assert out.getpixel(outside) == WHITE
+
+
+def test_overlay_keeps_the_background_under_transparent_pixels() -> None:
+    logo = Image.new("RGBA", (100, 100), (0, 0, 0, 0))
+    logo.paste(RED, (0, 0, 50, 100))  # left half opaque red, right half fully transparent
+    out = overlay_logo(_white(1080, 1080), logo, "top_left")
+    # Logo is 162 px wide at x 43..204; its right half sits on untouched white.
+    assert out.getpixel((60, 100)) == RED
+    assert out.getpixel((190, 100)) == WHITE
+
+
+def test_overlay_wide_logo_is_sized_by_width() -> None:
+    out = overlay_logo(_white(1080, 1080), Image.new("RGBA", (400, 100), RED), "top_left")
+    # 162 × 41 (round(162 / 4) = 40.5 → 41 or 40): red at the bottom row's middle, white below.
+    assert out.getpixel((43 + 80, 43 + 39)) == RED
+    assert out.getpixel((43 + 80, 43 + 42)) == WHITE
+    assert out.getpixel((43 + 161, 43 + 10)) == RED
+    assert out.getpixel((43 + 162, 43 + 10)) == WHITE
+
+
+def test_overlay_very_tall_logo_is_capped_to_the_image_height() -> None:
+    # On a 1200 × 627 LinkedIn image a 1:10 logo at 180 px wide would be 1800 px tall.
+    out = overlay_logo(_white(1200, 627), Image.new("RGBA", (10, 100), RED), "top_left")
+    margin = round(0.04 * 1200)  # 48
+    max_h = 627 - 2 * margin  # 531
+    assert out.getpixel((margin, margin + max_h - 1)) == RED
+    assert out.getpixel((margin, margin + max_h)) == WHITE
+    assert out.size == (1200, 627)
+
+
+def test_compose_overlays_after_the_crop() -> None:
+    result = compose_for_platform(
+        _png(1024, 1024, (255, 255, 255)),
+        platform=Platform.INSTAGRAM,
+        logo=LogoInput(data=_logo_png(200, 200), position="bottom_right"),
+    )
+    assert (result.width, result.height) == (1080, 1350)
+    with Image.open(io.BytesIO(result.png)) as decoded:
+        rgb = decoded.convert("RGB")
+        assert rgb.getpixel((1032, 1302)) == (255, 0, 0)
+        assert rgb.getpixel((5, 5)) == (255, 255, 255)
+
+
+@pytest.mark.parametrize("bad", [b"", b"not an image", b"\x89PNG\r\n\x1a\n" + b"\x00" * 20])
+def test_compose_raises_logo_unavailable_for_undecodable_logo(bad: bytes) -> None:
+    with pytest.raises(LogoUnavailableError):
+        compose_for_platform(
+            _png(1024, 1024),
+            platform=Platform.FACEBOOK,
+            logo=LogoInput(data=bad, position="top_left"),
+        )
+
+
+def test_compose_with_logo_is_fast_enough() -> None:
+    data = _png(1536, 1024)
+    logo = LogoInput(data=_logo_png(512, 512), position="bottom_right")
+    durations = []
+    for _ in range(5):
+        start = time.perf_counter()
+        compose_for_platform(data, platform=Platform.INSTAGRAM, logo=logo)
         durations.append(time.perf_counter() - start)
     assert statistics.median(durations) < 0.3

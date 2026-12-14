@@ -289,6 +289,16 @@
             "title": "Is Favorite",
             "type": "boolean"
           },
+          "logo_overlay": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LogoOverlay"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "original_caption": {
             "title": "Original Caption",
             "type": "string"

@@ -67,6 +67,9 @@ class ContentItemOut(BaseModel):
     versions: list[ContentVersion]
     created_at: UtcDateTime
     updated_at: UtcDateTime
+    # The overlay used when the image was made, read from the generation; null when none was
+    # used. Regeneration (014) shows it again so it can be reused (feature 011, FR-006).
+    logo_overlay: LogoOverlay | None = None
 
 
 class ContentPatch(BaseModel):

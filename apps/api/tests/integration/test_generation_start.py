@@ -9,8 +9,10 @@ from uuid import uuid4
 import httpx
 import pytest
 from httpx import ASGITransport
+from pydantic import SecretStr
 
 from app.config import Settings
+from app.db.user_db import user_db_for
 from app.main import create_app
 from tests.integration.conftest import TestUser
 from tests.support.generations import RecorderState, install_recording_adapter
@@ -176,20 +178,97 @@ async def test_token_under_360s_401(
         assert res.json()["error"]["code"] == "auth.token_expired"
 
 
-async def test_logo_overlay_refused_until_011(
+def _png_bytes(width: int = 200, height: int = 200) -> bytes:
+    from io import BytesIO
+
+    from PIL import Image
+
+    buf = BytesIO()
+    Image.new("RGBA", (width, height), (255, 0, 0, 255)).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+async def _upload_logo(api: httpx.AsyncClient, user: TestUser, kit_id: str, kind: str) -> None:
+    res = await api.put(
+        f"/api/v1/brand-kits/{kit_id}/logos/{kind}",
+        headers=_auth(user.token),
+        files={"file": (f"{kind}.png", _png_bytes(), "image/png")},
+    )
+    assert res.status_code in (200, 201), res.text
+
+
+async def test_logo_overlay_on_caption_only_is_refused_422(
     api: httpx.AsyncClient,
     user_a: TestUser,
 ) -> None:
     kit_a = await _create_kit(api, user_a)
     body = _valid_body(
         kit_a,
+        output="caption",
+        image_model=None,
         logo_overlay={"logo": "primary", "position": "bottom_right"},
     )
     res = await api.post("/api/v1/generations", headers=_auth(user_a.token), json=body)
     assert res.status_code == 422
     err = res.json()["error"]
     assert err["code"] == "validation.failed"
-    assert err["details"]["fields"]["logo_overlay"] == "not_supported_yet"
+    assert err["details"]["fields"]["logo_overlay"] == "requires_image"
+
+
+async def test_logo_overlay_with_a_logo_the_kit_lacks_is_refused_422(
+    api: httpx.AsyncClient,
+    user_a: TestUser,
+) -> None:
+    kit_a = await _create_kit(api, user_a)
+    await _upload_logo(api, user_a, kit_a, "primary")
+    body = _valid_body(kit_a, logo_overlay={"logo": "light", "position": "top_left"})
+    res = await api.post("/api/v1/generations", headers=_auth(user_a.token), json=body)
+    assert res.status_code == 422
+    err = res.json()["error"]
+    assert err["code"] == "brand_kit.logo_missing"
+    assert err["details"] == {"logo": "light"}
+    assert err["message"] == (
+        "This Brand Kit doesn't have the selected logo. Upload it or choose another logo."
+    )
+
+
+async def test_logo_overlay_on_a_missing_kit_is_404_not_logo_missing(
+    api: httpx.AsyncClient,
+    user_a: TestUser,
+) -> None:
+    body = _valid_body(str(uuid4()), logo_overlay={"logo": "primary", "position": "top_left"})
+    res = await api.post("/api/v1/generations", headers=_auth(user_a.token), json=body)
+    assert res.status_code == 404
+    assert res.json()["error"]["code"] == "brand_kit.not_found"
+
+
+async def test_logo_overlay_is_stored_with_the_generation_202(
+    integration_settings: Settings,
+    api: httpx.AsyncClient,
+    user_a: TestUser,
+) -> None:
+    kit_a = await _create_kit(api, user_a)
+    await _upload_logo(api, user_a, kit_a, "primary")
+    await _save_key(api, user_a, "gemini", "fake-ok")
+    overlay = {"logo": "primary", "position": "bottom_right"}
+    res = await api.post(
+        "/api/v1/generations",
+        headers=_auth(user_a.token),
+        json=_valid_body(kit_a, logo_overlay=overlay),
+    )
+    assert res.status_code == 202, res.text
+
+    db = user_db_for(user_a.id, SecretStr(user_a.token), integration_settings)
+    try:
+        rows = (
+            await db.table("generations")
+            .select("logo_overlay")
+            .eq("id", res.json()["id"])
+            .execute()
+        ).data
+    finally:
+        await db.aclose()
+    assert rows[0]["logo_overlay"] == overlay
 
 
 async def test_selection_stored_verbatim_and_prompt_version_recorded_202(

@@ -15,13 +15,20 @@ from app.db.user_db import UserDb, get_user_db, user_db_for
 from app.errors import (
     AUTH_MESSAGES,
     AUTH_TOKEN_EXPIRED,
+    BRAND_KIT_LOGO_MISSING,
+    BRAND_KIT_LOGO_MISSING_MESSAGE,
     GENERATION_NOT_CANCELABLE,
     GENERATION_NOT_CANCELABLE_MESSAGE,
     VALIDATION_FAILED,
     ApiError,
     not_found,
 )
-from app.generation.runner import JobRunner, UserGeneratedStorage, run_generation
+from app.generation.runner import (
+    JobRunner,
+    UserGeneratedStorage,
+    UserLogoSource,
+    run_generation,
+)
 from app.middleware.request_id import request_id_var
 from app.prompts import PROMPT_VERSION
 from app.providers import ModelRegistry, ProviderAdapter, get_registry
@@ -106,12 +113,12 @@ class GenerationService:
         """Validate preconditions, insert a queued row, and submit the background job."""
         _ = idem_key  # Persisted from feature 012 onward (research R12).
 
-        if req.logo_overlay is not None:
+        if req.logo_overlay is not None and req.output != "caption_and_image":
             raise ApiError(
                 status=422,
                 code=VALIDATION_FAILED,
-                message="Logo overlay is not supported yet.",
-                details={"fields": {"logo_overlay": "not_supported_yet"}},
+                message="A logo overlay needs an image. Choose caption and image, or turn it off.",
+                details={"fields": {"logo_overlay": "requires_image"}},
             )
 
         remaining_s = (self._user.expires_at - datetime.now(UTC)).total_seconds()
@@ -131,6 +138,15 @@ class GenerationService:
         )
 
         kit_snapshot = await self._brand_kits.snapshot_for_kit(req.brand_kit_id)
+        if req.logo_overlay is not None:
+            kind = req.logo_overlay.logo.value
+            if not any(logo.get("kind") == kind for logo in kit_snapshot.get("logos", [])):
+                raise ApiError(
+                    status=422,
+                    code=BRAND_KIT_LOGO_MISSING,
+                    message=BRAND_KIT_LOGO_MISSING_MESSAGE,
+                    details={"logo": kind},
+                )
         stored_key = await self._credentials.get_key_for_job(self._user.id, selection.provider)
 
         row = await self._repo.insert(
@@ -147,7 +163,9 @@ class GenerationService:
                 "call_to_action": req.call_to_action,
                 "include_hashtags": req.include_hashtags,
                 "output": req.output,
-                "logo_overlay": None,
+                "logo_overlay": (
+                    req.logo_overlay.model_dump(mode="json") if req.logo_overlay else None
+                ),
                 "prompt_version": PROMPT_VERSION,
                 "status": "queued",
                 "stage": None,
@@ -183,6 +201,7 @@ class GenerationService:
                 image_model_entry=(
                     self._registry.get(str(row["image_model"])) if row["image_model"] else None
                 ),
+                logo_source=UserLogoSource(job_db, self._user.id),
             )
         finally:
             await job_db.aclose()

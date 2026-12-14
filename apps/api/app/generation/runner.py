@@ -12,17 +12,26 @@ from uuid import UUID, uuid4
 
 import anyio.to_thread
 from pydantic import SecretStr
+from storage3.exceptions import StorageApiError
 
 from app.db.user_db import UserDb
 from app.domain.platforms import PLATFORMS
 from app.errors import (
+    BRAND_KIT_LOGO_MISSING,
+    BRAND_KIT_LOGO_MISSING_MESSAGE,
     INTERNAL_ERROR,
     INTERNAL_ERROR_MESSAGE,
     PROVIDER_BAD_RESPONSE,
     PROVIDER_INVALID_CREDENTIALS,
 )
 from app.generation.captions import fit_caption, parse_caption
-from app.images.compose import compose_for_platform, request_size_for
+from app.images.compose import (
+    LogoInput,
+    LogoUnavailableError,
+    compose_for_platform,
+    decode_logo,
+    request_size_for,
+)
 from app.images.output import GeneratedImage, ImagePipeline
 from app.images.sanitize import UnsupportedImageTypeError
 from app.prompts import PROMPT_VERSION
@@ -33,8 +42,9 @@ from app.prompts.builder import (
 )
 from app.providers import ModelEntry, ProviderError, call_with_retry, error_body
 from app.providers.base import CaptionRequest, ImageRequest, ProviderAdapter
+from app.repositories.brand_assets import BrandAssetRepo
 from app.repositories.generations import GenerationRepo, TerminalStatus
-from app.schemas.brand_kits import Platform
+from app.schemas.brand_kits import LogoKind, Platform
 from app.schemas.credentials import Provider
 
 logger = logging.getLogger(__name__)
@@ -60,6 +70,45 @@ class UserGeneratedStorage:
     async def remove(self, paths: list[str]) -> None:
         if paths:
             await self._bucket.remove(paths)
+
+
+class LogoSource(Protocol):
+    """Fetches a brand kit logo for an overlay, or None when it's gone or was replaced."""
+
+    async def fetch(self, kit_id: UUID, kind: str, storage_path: str) -> bytes | None: ...
+
+
+class UserLogoSource:
+    """``LogoSource`` using the caller's JWT, so RLS applies to the row check and download.
+
+    Returns None unless the kit still has a logo of ``kind`` at the snapshot's exact
+    ``storage_path``: a logo removed or replaced since submit never silently changes the
+    image (feature 011, research R8).
+    """
+
+    def __init__(self, db: UserDb, user_id: UUID) -> None:
+        self._assets = BrandAssetRepo(db, user_id)
+        self._bucket = db.storage.from_("brand-assets")
+
+    async def fetch(self, kit_id: UUID, kind: str, storage_path: str) -> bytes | None:
+        row = await self._assets.get(kit_id, LogoKind(kind))
+        if row is None or str(row.get("storage_path")) != storage_path:
+            return None
+        try:
+            data = await self._bucket.download(storage_path)
+        except StorageApiError as exc:
+            if str(exc.status) in {"400", "404"}:
+                return None
+            raise
+        return bytes(data)
+
+
+def _logo_missing_error(kind: str) -> dict[str, Any]:
+    return {
+        "code": BRAND_KIT_LOGO_MISSING,
+        "message": BRAND_KIT_LOGO_MISSING_MESSAGE,
+        "details": {"logo": kind},
+    }
 
 
 class JobRunner:
@@ -166,6 +215,7 @@ async def run_generation(
     storage: GeneratedImageStorage,
     credentials: Any,
     image_model_entry: ModelEntry | None = None,
+    logo_source: LogoSource | None = None,
     image_pipeline: ImagePipeline | None = None,
 ) -> None:
     """Execute caption, optional image, and atomic persistence for one generation row.
@@ -173,6 +223,9 @@ async def run_generation(
     ``image_model_entry`` is the image model's catalog entry: with a ``size_step`` the provider
     is asked for exact pixels, otherwise (or when it's None) for the platform's aspect ratio.
     ``image_pipeline`` defaults to fitting the result to the platform size (feature 011).
+    With a ``logo_overlay``, the logo is fetched through ``logo_source`` and checked before
+    the provider call; if it's gone, replaced or undecodable the caption is saved and the
+    job ends ``partially_succeeded`` with ``brand_kit.logo_missing``.
 
     Any unexpected exception (not cancellation) marks the row ``failed`` with
     ``internal.error`` so it never stays ``running`` until the 012 sweeper, then
@@ -189,6 +242,7 @@ async def run_generation(
             storage=storage,
             credentials=credentials,
             image_model_entry=image_model_entry,
+            logo_source=logo_source,
             image_pipeline=image_pipeline,
         )
     except Exception:
@@ -214,6 +268,7 @@ async def _run_generation_steps(
     storage: GeneratedImageStorage,
     credentials: Any,
     image_model_entry: ModelEntry | None,
+    logo_source: LogoSource | None,
     image_pipeline: ImagePipeline | None,
 ) -> None:
     gen_id = UUID(str(gen["id"]))
@@ -259,9 +314,20 @@ async def _run_generation_steps(
 
     generated_img: GeneratedImage | None = None
     image_error: dict[str, Any] | None = None
+    overlay: dict[str, Any] | None = gen.get("logo_overlay")
+    logo_input: LogoInput | None = None
     if gen["output"] == "caption_and_image":
         if not await repo.mark_running(gen_id, "image"):
             return
+        if overlay:
+            logo_input = await _load_overlay_logo(overlay, kit_snapshot, logo_source)
+            if await repo.is_canceled(gen_id):
+                return
+            if logo_input is None:
+                # Skip the provider call: the user isn't charged for an image we can't finish.
+                image_error = _logo_missing_error(str(overlay["logo"]))
+
+    if gen["output"] == "caption_and_image" and image_error is None:
         size_req = request_size_for(
             platform,
             aspect_ratios=(
@@ -276,7 +342,9 @@ async def _run_generation_steps(
             aspect_ratio=size_req.aspect_ratio,
             size=size_req.size,
         )
-        pipeline: ImagePipeline = image_pipeline or partial(compose_for_platform, platform=platform)
+        pipeline: ImagePipeline = image_pipeline or partial(
+            compose_for_platform, platform=platform, logo=logo_input
+        )
 
         async def _image_call(remaining_s: float) -> Any:
             return await adapter.generate_image(api_key, img_req, timeout_s=remaining_s)
@@ -297,6 +365,10 @@ async def _run_generation_steps(
             if await repo.is_canceled(gen_id):
                 return
             image_error = error_body(ProviderError(PROVIDER_BAD_RESPONSE, detail=str(err)))
+        except LogoUnavailableError:
+            if await repo.is_canceled(gen_id):
+                return
+            image_error = _logo_missing_error(str(overlay["logo"]) if overlay else "")
 
     if await repo.is_canceled(gen_id):
         return
@@ -346,3 +418,28 @@ async def _run_generation_steps(
             else:
                 await _safe_remove(storage, [image_path])
         raise
+
+
+async def _load_overlay_logo(
+    overlay: dict[str, Any],
+    kit_snapshot: dict[str, Any],
+    logo_source: LogoSource | None,
+) -> LogoInput | None:
+    """Fetch and check the overlay's logo, or return None if it's unavailable.
+
+    The kind must be in the submit-time snapshot, the kit must still hold that exact file,
+    and the bytes must decode. Checking all of this before the provider call means a missing
+    logo never costs the user an image generation.
+    """
+    kind = str(overlay["logo"])
+    entry = next((logo for logo in kit_snapshot.get("logos", []) if logo.get("kind") == kind), None)
+    if entry is None or logo_source is None:
+        return None
+    data = await logo_source.fetch(UUID(str(kit_snapshot["id"])), kind, str(entry["storage_path"]))
+    if data is None:
+        return None
+    try:
+        await anyio.to_thread.run_sync(decode_logo, data)
+    except LogoUnavailableError:
+        return None
+    return LogoInput(data=data, position=overlay["position"])

@@ -16,9 +16,17 @@ from PIL import Image
 
 from app.domain.platforms import PLATFORMS, AspectRatio
 from app.images.output import GeneratedImage, decode_generated, encode_png
+from app.images.sanitize import UnsupportedImageTypeError
 from app.schemas.brand_kits import Platform
 
 Corner = Literal["top_left", "top_right", "bottom_left", "bottom_right"]
+
+LOGO_WIDTH_FRACTION = 0.15
+LOGO_MARGIN_FRACTION = 0.04
+
+
+class LogoUnavailableError(Exception):
+    """The kit's logo bytes could not be decoded; the runner reports brand_kit.logo_missing."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,15 +101,58 @@ def fit_to_platform(image: Image.Image, size: tuple[int, int]) -> Image.Image:
     return scaled.crop((left, top, left + target_w, top + target_h))
 
 
+def overlay_logo(image: Image.Image, logo: Image.Image, position: Corner) -> Image.Image:
+    """Place ``logo`` in a corner of ``image`` (FR-004, FR-005; contracts/image-pipeline.md).
+
+    The logo is 15 % of the image width with its ratio kept, capped so it fits the height;
+    it sits 4 % of the width from both edges. Transparent logo pixels leave the image as is.
+    Returns an RGBA image the size of ``image``.
+    """
+    width, height = image.size
+    margin = round(LOGO_MARGIN_FRACTION * width)
+    logo_w = max(1, round(LOGO_WIDTH_FRACTION * width))
+    logo_h = max(1, round(logo_w * logo.height / logo.width))
+    max_h = max(1, height - 2 * margin)
+    if logo_h > max_h:
+        logo_h = max_h
+        logo_w = max(1, round(max_h * logo.width / logo.height))
+
+    scaled = logo.convert("RGBA").resize((logo_w, logo_h), Image.Resampling.LANCZOS)
+    left = margin if position.endswith("_left") else width - margin - logo_w
+    top = margin if position.startswith("top_") else height - margin - logo_h
+
+    base = image.convert("RGBA")
+    layer = Image.new("RGBA", base.size, (0, 0, 0, 0))
+    layer.paste(scaled, (left, top))
+    return Image.alpha_composite(base, layer)
+
+
+def decode_logo(data: bytes) -> Image.Image:
+    """Decode stored logo bytes, or raise ``LogoUnavailableError``."""
+    try:
+        logo, _ = decode_generated(data)
+    except UnsupportedImageTypeError as exc:
+        raise LogoUnavailableError("Could not decode the brand kit logo.") from exc
+    return logo
+
+
 def compose_for_platform(
     data: bytes,
     *,
     platform: Platform,
     logo: LogoInput | None = None,
 ) -> GeneratedImage:
-    """Decode provider bytes, fit them to the platform size, and encode a clean PNG."""
+    """Decode provider bytes, fit them to the platform size, overlay any logo, encode PNG.
+
+    The logo is decoded first, so a bad logo fails before any heavy image work. Bad provider
+    bytes raise ``UnsupportedImageTypeError``; a bad logo raises ``LogoUnavailableError``.
+    """
+    logo_image = decode_logo(logo.data) if logo is not None else None
     image, icc_profile = decode_generated(data)
     fitted = fit_to_platform(image, PLATFORMS[platform].image_size)
-    if logo is not None:
-        raise NotImplementedError("logo overlay arrives with feature 011 US2")
+    if logo is not None and logo_image is not None:
+        had_alpha = "A" in fitted.getbands()
+        fitted = overlay_logo(fitted, logo_image, logo.position)
+        if not had_alpha:
+            fitted = fitted.convert("RGB")
     return encode_png(fitted, icc_profile)
