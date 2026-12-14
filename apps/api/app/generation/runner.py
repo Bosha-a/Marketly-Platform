@@ -127,6 +127,27 @@ class JobRunner:
         self._tasks: dict[UUID, asyncio.Task[None]] = {}
         self._max_active_per_user = max_active_per_user
         self._slots: dict[UUID, int] = {}
+        self._claims: set[UUID] = set()
+
+    def try_claim(self, generation_id: UUID) -> bool:
+        """Claim the right to run ``generation_id`` in this process; False if already claimed.
+
+        The API claims a new row's id before admitting it and keeps the claim until the job's
+        task ends, so a replay can tell an admitted-but-never-dispatched row (a lost response,
+        or a direct ``start_generation`` call) from one this process is about to run.
+        """
+        if generation_id in self._claims:
+            return False
+        self._claims.add(generation_id)
+        return True
+
+    def is_claimed(self, generation_id: UUID) -> bool:
+        """Return True if this process has claimed ``generation_id``."""
+        return generation_id in self._claims
+
+    def unclaim(self, generation_id: UUID) -> None:
+        """Drop a claim that didn't become a task."""
+        self._claims.discard(generation_id)
 
     def reserve(self, user_id: UUID) -> bool:
         """Take one of ``user_id``'s active-job slots, or return False if none is free."""
@@ -172,6 +193,7 @@ class JobRunner:
     ) -> None:
         if self._tasks.get(generation_id) is task:
             self._tasks.pop(generation_id, None)
+        self._claims.discard(generation_id)
         if user_id is not None:
             self.release(user_id)
         if task.cancelled():

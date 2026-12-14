@@ -142,13 +142,16 @@ class GenerationService:
         if idem_key is not None:
             existing = await self._repo.find_by_key(idem_key)
             if existing is not None:
-                if existing.get("request_hash") == request_hash:
+                if existing.get("request_hash") != request_hash:
+                    raise ApiError(
+                        status=409,
+                        code=IDEMPOTENCY_KEY_REUSED,
+                        message=IDEMPOTENCY_KEY_REUSED_MESSAGE,
+                    )
+                # An admitted but undispatched row falls through: the checks below must pass
+                # before this request may run it (see ``_replay``).
+                if not self._needs_dispatch(existing):
                     return _to_out(existing), True
-                raise ApiError(
-                    status=409,
-                    code=IDEMPOTENCY_KEY_REUSED,
-                    message=IDEMPOTENCY_KEY_REUSED_MESSAGE,
-                )
 
         remaining_s = (self._user.expires_at - datetime.now(UTC)).total_seconds()
         if remaining_s < MIN_TOKEN_LIFETIME_S:
@@ -197,14 +200,31 @@ class GenerationService:
             "prompt_version": PROMPT_VERSION,
         }
 
-        result = await self._repo.start(
-            row_payload,
-            idem_key,
-            request_hash,
-        )
-
-        if result.outcome == "replayed" and result.row is not None:
-            return _to_out(result.row), True
+        new_id = UUID(str(row_payload["id"]))
+        # The in-process slot bounds running jobs in a way owner writes to ``status`` can't
+        # lift. start_generation refuses to insert without one, so a refusal leaves the key
+        # free; replays never need one. The claim marks the new id as this process's to run.
+        reserved = self._job_runner.reserve(self._user.id)
+        self._job_runner.try_claim(new_id)
+        try:
+            result = await self._repo.start(
+                row_payload,
+                idem_key,
+                request_hash,
+                slot_available=reserved,
+            )
+            if result.outcome == "created" and result.row is not None:
+                return self._submit(result.row, stored_key, selection.provider), False
+            self._job_runner.unclaim(new_id)
+            if result.outcome == "replayed" and result.row is not None:
+                return self._replay(result.row, stored_key, selection.provider, reserved), True
+        except BaseException:
+            self._job_runner.unclaim(new_id)
+            if reserved:
+                self._job_runner.release(self._user.id)
+            raise
+        if reserved:
+            self._job_runner.release(self._user.id)
 
         if result.outcome == "key_reused":
             raise ApiError(
@@ -228,30 +248,50 @@ class GenerationService:
                 result.retry_after_s if result.retry_after_s is not None else 10
             )
 
-        if result.outcome != "created" or result.row is None:
-            raise ApiError(status=500, code=INTERNAL_ERROR, message=INTERNAL_ERROR_MESSAGE)
+        raise ApiError(status=500, code=INTERNAL_ERROR, message=INTERNAL_ERROR_MESSAGE)
 
-        row = result.row
-        gen_id = UUID(str(row["id"]))
-        # start_generation counts rows whose status the owner can write, so the database can
-        # admit a 4th job while 3 provider calls still run. The in-process slot is the bound
-        # that client writes can't lift: without one, the new row is canceled and refused.
-        if not self._job_runner.reserve(self._user.id):
-            await self._repo.cancel(gen_id)
-            raise _concurrent_limit_error(10)
-        try:
-            adapter = self._adapter_factory(selection.provider, settings=self._settings)
-            out = _to_out(row)
-        except BaseException:
-            self._job_runner.release(self._user.id)
-            raise
-        # From here the task owns the slot and frees it when it ends.
+    def _needs_dispatch(self, row: dict[str, Any]) -> bool:
+        """True for a queued row that no task or admission in this process owns.
+
+        Such a row was admitted but never handed to a task: its response was lost before the
+        submit, the process restarted before the job started, or ``start_generation`` was
+        called directly. It made no provider call yet, so running it once is safe.
+        """
+        return row.get("status") == "queued" and not self._job_runner.is_claimed(
+            UUID(str(row["id"]))
+        )
+
+    def _submit(
+        self, row: dict[str, Any], stored_key: StoredKey, provider: Provider
+    ) -> GenerationOut:
+        """Hand ``row`` to a task, which takes over the caller's slot and claim."""
+        out = _to_out(row)
+        adapter = self._adapter_factory(provider, settings=self._settings)
         self._job_runner.submit(
-            gen_id,
+            UUID(str(row["id"])),
             self._execute_job(row, stored_key, adapter),
             user_id=self._user.id,
         )
-        return out, False
+        return out
+
+    def _replay(
+        self,
+        row: dict[str, Any],
+        stored_key: StoredKey,
+        provider: Provider,
+        reserved: bool,
+    ) -> GenerationOut:
+        """Return a replayed row, running it first if it was admitted but never dispatched."""
+        gen_id = UUID(str(row["id"]))
+        if reserved and row.get("status") == "queued" and self._job_runner.try_claim(gen_id):
+            try:
+                return self._submit(row, stored_key, provider)
+            except BaseException:
+                self._job_runner.unclaim(gen_id)
+                raise
+        if reserved:
+            self._job_runner.release(self._user.id)
+        return _to_out(row)
 
     async def _execute_job(
         self,

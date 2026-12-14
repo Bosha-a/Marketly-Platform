@@ -2,7 +2,7 @@
 begin;
 \ir _support/helpers.psql
 
-select plan(13);
+select plan(14);
 
 select pg_temp.create_user('sweep-a@example.test') as user_a \gset
 select pg_temp.create_user('sweep-b@example.test') as user_b \gset
@@ -16,6 +16,7 @@ select gen_random_uuid() as gen_succeeded \gset
 select gen_random_uuid() as gen_failed \gset
 select gen_random_uuid() as gen_canceled \gset
 select gen_random_uuid() as gen_user_b_6m \gset
+select gen_random_uuid() as gen_live_heartbeat \gset
 
 insert into public.brand_kits (id, user_id, name, colors, fonts)
 values
@@ -37,59 +38,66 @@ values
 insert into public.generations (
   id, user_id, brand_kit_id, brand_kit_snapshot, platform, provider,
   text_model, image_model, brief, goal, include_hashtags, output,
-  prompt_version, status, stage, started_at, finished_at, error, created_at
+  prompt_version, status, stage, started_at, finished_at, error, created_at, updated_at
 ) values
   -- Should be swept (3 rows: running 6m, queued 6m, user B running 6m)
   (
     :'gen_running_6m'::uuid, :'user_a'::uuid, :'kit_a'::uuid, '{"id":"k"}'::jsonb,
     'instagram', 'gemini', 'm1', 'm2', 'Running 6m ago.', 'awareness', true,
     'caption_and_image', 'v1', 'running', 'image', now() - interval '6 minutes', null, null,
-    now() - interval '6 minutes'
+    now() - interval '6 minutes', now() - interval '6 minutes'
   ),
   (
     :'gen_queued_6m'::uuid, :'user_a'::uuid, :'kit_a'::uuid, '{"id":"k"}'::jsonb,
     'instagram', 'gemini', 'm1', 'm2', 'Queued 6m ago.', 'awareness', true,
     'caption_and_image', 'v1', 'queued', null, null, null, null,
-    now() - interval '6 minutes'
+    now() - interval '6 minutes', now() - interval '6 minutes'
   ),
   (
     :'gen_user_b_6m'::uuid, :'user_b'::uuid, :'kit_b'::uuid, '{"id":"k"}'::jsonb,
     'instagram', 'gemini', 'm1', 'm2', 'User B running 6m ago.', 'awareness', true,
     'caption_and_image', 'v1', 'running', 'caption', now() - interval '6 minutes', null, null,
-    now() - interval '6 minutes'
+    now() - interval '6 minutes', now() - interval '6 minutes'
+  ),
+  -- Started 6 min ago but wrote its row 1 min ago: a live job, never swept
+  (
+    :'gen_live_heartbeat'::uuid, :'user_a'::uuid, :'kit_a'::uuid, '{"id":"k"}'::jsonb,
+    'instagram', 'gemini', 'm1', 'm2', 'Live job in its image stage.', 'awareness', true,
+    'caption_and_image', 'v1', 'running', 'image', now() - interval '6 minutes', null, null,
+    now() - interval '6 minutes', now() - interval '1 minutes'
   ),
   -- Should remain untouched (4 min old)
   (
     :'gen_running_4m'::uuid, :'user_a'::uuid, :'kit_a'::uuid, '{"id":"k"}'::jsonb,
     'instagram', 'gemini', 'm1', 'm2', 'Running 4m ago.', 'awareness', true,
     'caption_and_image', 'v1', 'running', 'caption', now() - interval '4 minutes', null, null,
-    now() - interval '4 minutes'
+    now() - interval '4 minutes', now() - interval '4 minutes'
   ),
   (
     :'gen_queued_4m'::uuid, :'user_a'::uuid, :'kit_a'::uuid, '{"id":"k"}'::jsonb,
     'instagram', 'gemini', 'm1', 'm2', 'Queued 4m ago.', 'awareness', true,
     'caption_and_image', 'v1', 'queued', null, null, null, null,
-    now() - interval '4 minutes'
+    now() - interval '4 minutes', now() - interval '4 minutes'
   ),
   -- Terminal rows (even > 5 min old) must remain untouched
   (
     :'gen_succeeded'::uuid, :'user_a'::uuid, :'kit_a'::uuid, '{"id":"k"}'::jsonb,
     'instagram', 'gemini', 'm1', 'm2', 'Already succeeded.', 'awareness', true,
     'caption_and_image', 'v1', 'succeeded', null, now() - interval '10 minutes',
-    now() - interval '9 minutes', null, now() - interval '10 minutes'
+    now() - interval '9 minutes', null, now() - interval '10 minutes', now()
   ),
   (
     :'gen_failed'::uuid, :'user_a'::uuid, :'kit_a'::uuid, '{"id":"k"}'::jsonb,
     'instagram', 'gemini', 'm1', 'm2', 'Already failed.', 'awareness', true,
     'caption_and_image', 'v1', 'failed', null, now() - interval '10 minutes',
     now() - interval '9 minutes', '{"code":"provider.timeout","message":"m","details":{}}'::jsonb,
-    now() - interval '10 minutes'
+    now() - interval '10 minutes', now() - interval '10 minutes'
   ),
   (
     :'gen_canceled'::uuid, :'user_a'::uuid, :'kit_a'::uuid, '{"id":"k"}'::jsonb,
     'instagram', 'gemini', 'm1', 'm2', 'Already canceled.', 'awareness', true,
     'caption_and_image', 'v1', 'canceled', null, now() - interval '10 minutes',
-    now() - interval '9 minutes', null, now() - interval '10 minutes'
+    now() - interval '9 minutes', null, now() - interval '10 minutes', now()
   );
 
 -- 1-2: anon and authenticated cannot execute private.sweep_interrupted_generations()
@@ -171,6 +179,11 @@ select is(
   (select status from public.generations where id = :'gen_queued_4m'::uuid),
   'queued',
   'queued row 4m old is untouched'
+);
+select is(
+  (select status || ':' || coalesce(stage, 'null') from public.generations where id = :'gen_live_heartbeat'::uuid),
+  'running:image',
+  'a job started 6m ago that wrote its row 1m ago is live and untouched'
 );
 
 -- 10-12: terminal rows untouched

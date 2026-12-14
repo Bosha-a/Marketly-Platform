@@ -2,7 +2,7 @@
 begin;
 \ir _support/helpers.psql
 
-select plan(32);
+select plan(41);
 
 select pg_temp.create_user('sg-a@example.test') as user_a \gset
 select pg_temp.create_user('sg-b@example.test') as user_b \gset
@@ -176,7 +176,8 @@ select is(
   'only one row inserted for protected-column test'
 );
 
--- 9-12: table check constraints on request_hash and idempotency_key
+-- 9-12: table check constraints on request_hash and idempotency_key (as postgres: clients can't write these columns)
+select pg_temp.reset_role();
 select throws_ok(
   format(
     $$
@@ -545,6 +546,110 @@ select is(
   (select count(*)::int from del),
   1,
   'a finished generation older than 60s can still be deleted by its owner'
+);
+
+-- Request-key binding: only start_generation writes the key and fingerprint.
+select pg_temp.reset_role();
+select pg_temp.create_user('sg-e@example.test') as user_e \gset
+select gen_random_uuid() as kit_e \gset
+select gen_random_uuid() as gen_e \gset
+insert into public.brand_kits (id, user_id, name, colors, fonts)
+values (
+  :'kit_e'::uuid, :'user_e'::uuid, 'Safeguards Kit E',
+  '[{"hex":"#556677","role":"primary"}]'::jsonb,
+  '{"heading":{"family":"Inter","fallback":"sans-serif"},"body":{"family":"Inter","fallback":"sans-serif"}}'::jsonb
+);
+select pg_temp.authenticate_as(:'user_e'::uuid);
+
+select throws_ok(
+  format(
+    $$
+      insert into public.generations (
+        user_id, brand_kit_id, brand_kit_snapshot, platform, provider, text_model, image_model,
+        brief, goal, include_hashtags, output, prompt_version, idempotency_key, request_hash
+      ) values (
+        %L::uuid, %L::uuid, '{"id":"k"}'::jsonb, 'instagram', 'gemini', 'm1', 'm2',
+        'Forged binding brief text.', 'awareness', true, 'caption_and_image', 'v1',
+        'forged-key-0001', repeat('9', 64)
+      )
+    $$,
+    :'user_e', :'kit_e'
+  ),
+  '42501', null, 'an owner cannot insert a row with a request key directly'
+);
+
+select is(
+  (public.start_generation(
+    pg_temp.base_row(:'gen_e'::uuid) || jsonb_build_object('brand_kit_id', :'kit_e'::uuid),
+    'idem-e-0001', repeat('6', 64), false
+  ))->>'outcome',
+  'rate_limited.concurrent',
+  'no in-process slot: refused before insert'
+);
+select is(
+  (select count(*)::int from public.generations where user_id = :'user_e'::uuid),
+  0,
+  'a slot refusal inserts nothing, so the key stays free'
+);
+select is(
+  (public.start_generation(
+    pg_temp.base_row(:'gen_e'::uuid) || jsonb_build_object('brand_kit_id', :'kit_e'::uuid),
+    'idem-e-0001', repeat('6', 64)
+  ))->>'outcome',
+  'created',
+  'the same key is admitted once a slot is available'
+);
+select is(
+  (public.start_generation(
+    pg_temp.base_row(gen_random_uuid()) || jsonb_build_object('brand_kit_id', :'kit_e'::uuid),
+    'idem-e-0001', repeat('6', 64), false
+  ))->>'outcome',
+  'replayed',
+  'a replay needs no slot'
+);
+
+select throws_ok(
+  format(
+    $$ update public.generations set request_hash = repeat('7', 64) where id = %L::uuid $$,
+    :'gen_e'
+  ),
+  '42501', null, 'an owner cannot rewrite the fingerprint of a keyed row'
+);
+select throws_ok(
+  format(
+    $$ update public.generations set idempotency_key = 'other-key-0001' where id = %L::uuid $$,
+    :'gen_e'
+  ),
+  '42501', null, 'an owner cannot reassign the request key'
+);
+select throws_ok(
+  format(
+    $$ update public.generations set idempotency_key = null where id = %L::uuid $$,
+    :'gen_e'
+  ),
+  '42501', null, 'an owner cannot clear the request key inside its window'
+);
+
+select pg_temp.reset_role();
+select gen_random_uuid() as gen_e_old \gset
+insert into public.generations (
+  id, user_id, brand_kit_id, brand_kit_snapshot, platform, provider, text_model, image_model,
+  brief, goal, include_hashtags, output, prompt_version, status, created_at, finished_at,
+  idempotency_key, request_hash
+) values (
+  :'gen_e_old'::uuid, :'user_e'::uuid, :'kit_e'::uuid, '{"id":"k"}'::jsonb, 'instagram',
+  'gemini', 'm1', 'm2', 'Keyed finished row two hours old.', 'awareness', true,
+  'caption_and_image', 'v1', 'succeeded', now() - interval '2 hours', now() - interval '2 hours',
+  'idem-e-0002', repeat('8', 64)
+);
+select pg_temp.authenticate_as(:'user_e'::uuid);
+with del as (
+  delete from public.generations where id = :'gen_e_old'::uuid returning 1
+)
+select is(
+  (select count(*)::int from del),
+  0,
+  'a keyed generation inside its 24h replay window cannot be deleted'
 );
 
 select * from finish();

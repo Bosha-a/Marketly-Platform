@@ -200,3 +200,19 @@ async def test_cancelled_task_releases_its_slot() -> None:
     with pytest.raises(asyncio.CancelledError):
         await task
     assert runner.active_count(user) == 0
+
+
+async def test_claim_is_exclusive_and_dropped_when_the_task_ends() -> None:
+    runner = JobRunner()
+    gen_id = uuid4()
+
+    async def _job() -> None:
+        return None
+
+    assert runner.try_claim(gen_id)
+    assert not runner.try_claim(gen_id)
+    assert runner.is_claimed(gen_id)
+    task = runner.submit(gen_id, _job())
+    await task
+    await asyncio.sleep(0)
+    assert not runner.is_claimed(gen_id)

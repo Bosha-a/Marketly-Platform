@@ -16,11 +16,11 @@ In-process background generation jobs (`JobRunner`, ADR-0011) do not survive an 
    - Schedule one recurring job named `sweep-interrupted-generations` on `* * * * *` (every minute) executing `select private.sweep_interrupted_generations()`.
 2. **Sweeper function (`private.sweep_interrupted_generations()`)**:
    - Defined in the unexposed `private` schema as `security definer`, owned by `postgres`, with `set search_path = ''`, and `EXECUTE` revoked from `public`, `anon`, and `authenticated`.
-   - Updates `public.generations` rows where `status in ('queued', 'running')` and `coalesce(started_at, created_at) < now() - interval '5 minutes'`, setting `status = 'failed'`, `stage = null`, `finished_at = now()`, and `error = {"code": "generation.interrupted", "message": "This generation was interrupted. Please try again.", "details": {}}`.
+   - Updates `public.generations` rows where `status in ('queued', 'running')` and `updated_at < now() - interval '5 minutes'`. A live job writes its row at every stage (`mark_running`), and `set_updated_at` stamps `updated_at`. No stage runs anywhere near 5 minutes (caption 60 s, image 150 s), so a row untouched for 5 minutes has no task behind it, and a slow but live job is never failed. A queued row that never started is swept 5 minutes after its insert, setting `status = 'failed'`, `stage = null`, `finished_at = now()`, and `error = {"code": "generation.interrupted", "message": "This generation was interrupted. Please try again.", "details": {}}`.
    - Uses the partial index `generations_active_user_idx` on `(user_id, created_at) where status in ('queued', 'running')`.
    - Returns the integer count of transitioned rows.
 3. **Live-job boundary (Research R8)**:
-   - Provider calls are bounded to 60 s (caption) and 150 s (image), well inside the 5-minute threshold. If an active job ever did overrun 5 minutes, `finish_generation` returns `false` on the already-failed row and the runner deletes any newly uploaded image without writing a dangling content item.
+   - The sweep keys on the last write, not the start time, so a job that keeps moving through its stages is never swept, however long it takes in total. Only a single stage stuck for 5 minutes would be, and every stage's provider call is bounded far below that (60 s caption, 150 s image). If that ever happened, `finish_generation` returns `false` on the already-failed row and the runner deletes any newly uploaded image without writing a dangling content item.
 
 ## Consequences
 

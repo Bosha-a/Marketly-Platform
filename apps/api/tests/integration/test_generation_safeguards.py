@@ -15,9 +15,11 @@ from pydantic import SecretStr
 
 from app.config import Settings
 from app.db.user_db import user_db_for
+from app.generation.idempotency import GENERATION_CREATE_SCOPE, request_hash_for
 from app.main import create_app
+from app.schemas.generations import GenerationCreate
 from tests.integration.conftest import TestUser
-from tests.support.generations import install_recording_adapter, wait_terminal
+from tests.support.generations import RecorderState, install_recording_adapter, wait_terminal
 
 pytestmark = pytest.mark.anyio
 
@@ -119,7 +121,7 @@ async def test_idempotent_replay_headers_single_row_and_single_provider_call(
             await db.aclose()
 
 
-async def test_concurrent_same_key_creates_one_row_and_five_matching_ids(
+async def test_concurrent_same_key_creates_one_row_and_matching_ids(
     integration_settings: Settings,
     user_a: TestUser,
 ) -> None:
@@ -136,10 +138,12 @@ async def test_concurrent_same_key_creates_one_row_and_five_matching_ids(
         key = f"idem-conc-{uuid4().hex[:12]}"
         body = _gen_body(kit_id)
 
+        # Three, the per-user slot count: each in-flight request holds a slot until the
+        # database answers, so more than three at once may get a retryable 429 instead.
         responses = await asyncio.gather(
             *[
                 client.post("/api/v1/generations", headers=_auth(user_a.token, key), json=body)
-                for _ in range(5)
+                for _ in range(3)
             ]
         )
         assert all(r.status_code == 202 for r in responses)
@@ -325,59 +329,132 @@ async def test_concurrent_limit_4th_while_3_slow_jobs_running_returns_429(
 
 
 async def test_owner_marking_rows_finished_cannot_free_concurrent_slots(
-    api: httpx.AsyncClient,
-    user_a: TestUser,
     integration_settings: Settings,
+    user_a: TestUser,
 ) -> None:
     """Owners may write their own rows' status; the 4th start stays refused while jobs run."""
+    entered = 0
+    all_entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _hold_caption(_req: Any) -> None:
+        nonlocal entered
+        entered += 1
+        if entered == 3:
+            all_entered.set()
+        await release.wait()
+
+    app = create_app(integration_settings)
+    install_recording_adapter(app, state=RecorderState(on_caption=_hold_caption))
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        try:
+            kit_a = await _create_kit(client, user_a)
+            await _save_key(client, user_a, "gemini", "fake-ok")
+
+            active_ids: list[str] = []
+            for i in range(3):
+                res = await client.post(
+                    "/api/v1/generations",
+                    headers=_auth(user_a.token),
+                    json=_gen_body(kit_a, brief=f"Held job #{i} that the owner marks failed."),
+                )
+                assert res.status_code == 202
+                active_ids.append(res.json()["id"])
+            # All three provider calls are now pending at the gate.
+            await asyncio.wait_for(all_entered.wait(), timeout=10.0)
+
+            before = await client.post(
+                "/api/v1/generations",
+                headers=_auth(user_a.token),
+                json=_gen_body(kit_a, brief="Fourth job before the status writes."),
+            )
+            assert before.status_code == 429
+            assert before.json()["error"]["code"] == "rate_limited.concurrent"
+
+            # The owner closes all three rows directly through PostgREST, under RLS.
+            db = user_db_for(user_a.id, SecretStr(user_a.token), integration_settings)
+            try:
+                updated = await (
+                    db.table("generations")
+                    .update(
+                        {
+                            "status": "failed",
+                            "stage": None,
+                            "finished_at": datetime.now(UTC).isoformat(),
+                        }
+                    )
+                    .in_("id", active_ids)
+                    .execute()
+                )
+                assert len(updated.data) == 3
+            finally:
+                await db.aclose()
+
+            assert not release.is_set()  # the provider calls are still pending
+            after = await client.post(
+                "/api/v1/generations",
+                headers=_auth(user_a.token),
+                json=_gen_body(kit_a, brief="Fourth job after the status writes."),
+            )
+            assert after.status_code == 429
+            assert after.headers["Retry-After"] == "10"
+            assert after.json()["error"]["code"] == "rate_limited.concurrent"
+        finally:
+            release.set()
+
+
+async def test_retry_runs_a_row_admitted_without_a_job(
+    api: httpx.AsyncClient,
+    integration_settings: Settings,
+    user_a: TestUser,
+) -> None:
+    """Admission committed but no task (lost response, or a direct RPC): the retry runs it."""
     kit_a = await _create_kit(api, user_a)
-    await _save_key(api, user_a, "gemini", "fake-slow")
+    await _save_key(api, user_a, "gemini", "fake-ok")
+    key = f"idem-orphan-{uuid4().hex[:8]}"
+    body = _gen_body(kit_a, output="caption", image_model=None)
 
-    active_ids: list[str] = []
-    for i in range(3):
-        res = await api.post(
-            "/api/v1/generations",
-            headers=_auth(user_a.token),
-            json=_gen_body(kit_a, brief=f"Slow job #{i} that the owner will mark failed."),
-        )
-        assert res.status_code == 202
-        active_ids.append(res.json()["id"])
-
-    before = await api.post(
-        "/api/v1/generations",
-        headers=_auth(user_a.token),
-        json=_gen_body(kit_a, brief="Fourth job before the status writes."),
-    )
-    assert before.status_code == 429
-    assert before.json()["error"]["code"] == "rate_limited.concurrent"
-
-    # The owner closes all three rows directly through PostgREST, under RLS.
+    # Admit the row the way the API would, but never hand it to a task.
+    req = GenerationCreate.model_validate(body)
     db = user_db_for(user_a.id, SecretStr(user_a.token), integration_settings)
     try:
-        updated = await (
-            db.table("generations")
-            .update(
-                {
-                    "status": "failed",
-                    "stage": None,
-                    "finished_at": datetime.now(UTC).isoformat(),
-                }
-            )
-            .in_("id", active_ids)
-            .execute()
-        )
-        assert len(updated.data) == 3
+        resp = await db.rpc(
+            "start_generation",
+            {
+                "p_row": {
+                    "id": str(uuid4()),
+                    "brand_kit_id": kit_a,
+                    "brand_kit_snapshot": {"id": kit_a, "name": "Safeguards Kit"},
+                    "platform": "instagram",
+                    "provider": "gemini",
+                    "text_model": "fake-text-gemini",
+                    "image_model": None,
+                    "brief": body["brief"],
+                    "goal": body["goal"],
+                    "call_to_action": None,
+                    "include_hashtags": True,
+                    "output": "caption",
+                    "logo_overlay": None,
+                    "prompt_version": "v1",
+                },
+                "p_idempotency_key": key,
+                "p_request_hash": request_hash_for(GENERATION_CREATE_SCOPE, req),
+            },
+        ).execute()
     finally:
         await db.aclose()
+    orphan_id = resp.data["generation"]["id"]
+    assert resp.data["generation"]["status"] == "queued"
 
-    after = await api.post(
-        "/api/v1/generations",
-        headers=_auth(user_a.token),
-        json=_gen_body(kit_a, brief="Fourth job after the status writes."),
-    )
-    assert after.status_code == 429
-    assert after.headers["Retry-After"] == "10"
-    assert after.json()["error"]["code"] == "rate_limited.concurrent"
+    retry = await api.post("/api/v1/generations", headers=_auth(user_a.token, key), json=body)
+    assert retry.status_code == 202
+    assert retry.headers.get("Idempotent-Replayed") == "true"
+    assert retry.json()["id"] == orphan_id
+    final = await wait_terminal(api, user_a.token, orphan_id)
+    assert final["status"] == "succeeded"
 
 
 async def test_concurrent_race_at_9_starts_allows_exactly_one_202(
@@ -581,6 +658,7 @@ async def test_pg_cron_sweeps_stale_running_generation_within_75s(
             "stage": "caption",
             "created_at": six_min_ago,
             "started_at": six_min_ago,
+            "updated_at": six_min_ago,
         },
     )
     assert insert_res.status_code == 201, insert_res.text

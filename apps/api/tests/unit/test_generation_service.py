@@ -87,6 +87,7 @@ class _StubRepo:
     existing_by_key: dict[str, Any] | None = None
     start_result: StartResult | None = None
     calls: list[str] = field(default_factory=list)
+    slot_flags: list[bool] = field(default_factory=list)
 
     async def find_by_key(self, idem_key: str) -> dict[str, Any] | None:
         self.calls.append(f"find_by_key:{idem_key}")
@@ -97,9 +98,12 @@ class _StubRepo:
         row: dict[str, Any],
         idem_key: str | None,
         request_hash: str,
+        *,
+        slot_available: bool = True,
     ) -> StartResult:
         _ = row, idem_key, request_hash
         self.calls.append("start")
+        self.slot_flags.append(slot_available)
         assert self.start_result is not None
         return self.start_result
 
@@ -394,10 +398,12 @@ def _svc_for(repo: _StubRepo, runner: _StubRunner) -> GenerationService:
     )
 
 
-async def test_in_process_slots_refuse_and_cancel_a_fourth_admitted_job() -> None:
+async def test_without_a_free_slot_start_generation_is_told_and_nothing_is_canceled() -> None:
     """Owners can mark their own rows finished, so the DB count alone can't bound jobs."""
     req = _sample_req()
-    repo = _StubRepo(start_result=StartResult(outcome="created", row=_gen_row("a" * 64, "queued")))
+    repo = _StubRepo(
+        start_result=StartResult(outcome="rate_limited.concurrent", retry_after_s=10),
+    )
     runner = _StubRunner()
     for _ in range(3):
         assert runner.reserve(_USER_ID)
@@ -408,10 +414,51 @@ async def test_in_process_slots_refuse_and_cancel_a_fourth_admitted_job() -> Non
     assert err.status == 429
     assert err.code == RATE_LIMITED_CONCURRENT
     assert err.headers == {"Retry-After": "10"}
-    # The database admitted a row the process can't run, so it's canceled, not left queued.
-    assert repo.calls == ["start", f"cancel:{_GEN_ID}"]
+    # The refusal happens inside start_generation, before any insert: no row to cancel, and
+    # the request key stays free for a retry.
+    assert repo.calls == ["start"]
+    assert repo.slot_flags == [False]
     assert runner.submitted == []
     assert runner.active_count(_USER_ID) == 3
+
+
+async def test_replay_of_an_undispatched_queued_row_runs_it_once() -> None:
+    """A lost admission response leaves a queued row with no task; the retry runs it."""
+    req = _sample_req()
+    rhash = request_hash_for(GENERATION_CREATE_SCOPE, req)
+    queued = {**_gen_row(rhash, status="queued"), "content_id": None}
+    repo = _StubRepo(
+        existing_by_key=queued,
+        start_result=StartResult(outcome="replayed", row=queued),
+    )
+    runner = _StubRunner()
+
+    out, replayed = await _svc_for(repo, runner).start(req, "idem-key-1234")
+    assert replayed is True
+    assert out.id == _GEN_ID
+    # The early lookup didn't short-circuit: the checks and start_generation ran first.
+    assert repo.calls == ["find_by_key:idem-key-1234", "start"]
+    assert runner.submitted == [_GEN_ID]
+    assert runner.active_count(_USER_ID) == 1
+
+
+async def test_replay_of_a_queued_row_this_process_owns_is_not_dispatched_again() -> None:
+    req = _sample_req()
+    rhash = request_hash_for(GENERATION_CREATE_SCOPE, req)
+    queued = {**_gen_row(rhash, status="queued"), "content_id": None}
+    repo = _StubRepo(
+        existing_by_key=queued,
+        start_result=StartResult(outcome="replayed", row=queued),
+    )
+    runner = _StubRunner()
+    assert runner.try_claim(_GEN_ID)  # e.g. its first request is between admission and submit
+
+    out, replayed = await _svc_for(repo, runner).start(req, "idem-key-1234")
+    assert replayed is True
+    assert out.id == _GEN_ID
+    assert repo.calls == ["find_by_key:idem-key-1234"]  # early replay, nothing else
+    assert runner.submitted == []
+    assert runner.active_count(_USER_ID) == 0
 
 
 async def test_created_job_keeps_its_slot_and_is_bound_to_the_user() -> None:

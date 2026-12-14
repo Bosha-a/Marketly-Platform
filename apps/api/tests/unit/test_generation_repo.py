@@ -97,6 +97,7 @@ async def test_start_created_calls_rpc_and_sets_content_id_none() -> None:
                 "p_row": row_arg,
                 "p_idempotency_key": "idem-key-1234",
                 "p_request_hash": "a" * 64,
+                "p_slot_available": True,
             },
         )
     ]

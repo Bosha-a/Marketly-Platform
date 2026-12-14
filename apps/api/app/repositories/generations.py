@@ -54,14 +54,21 @@ class GenerationRepo:
         row: dict[str, Any],
         idem_key: str | None,
         request_hash: str,
+        *,
+        slot_available: bool = True,
     ) -> StartResult:
-        """Atomically check idempotency/limits and insert a queued row via ``start_generation``."""
+        """Atomically check idempotency/limits and insert a queued row via ``start_generation``.
+
+        ``slot_available`` is False when the API has no in-process slot for a new job; the
+        function then still replays a matching key but refuses to insert.
+        """
         resp = await self._db.rpc(
             "start_generation",
             {
                 "p_row": row,
                 "p_idempotency_key": idem_key,
                 "p_request_hash": request_hash,
+                "p_slot_available": slot_available,
             },
         ).execute()
         payload = cast(dict[str, Any], resp.data)
