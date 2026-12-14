@@ -60,3 +60,16 @@ def test_normalizes_png_jpeg_webp_to_clean_png(fmt: str) -> None:
 def test_non_image_bytes_raise() -> None:
     with pytest.raises(UnsupportedImageTypeError):
         normalize_generated(b"definitely not an image")
+
+
+def test_cmyk_jpeg_is_converted_to_rgb_png() -> None:
+    buf = io.BytesIO()
+    Image.new("CMYK", (32, 24), (0, 255, 255, 0)).save(buf, format="JPEG")
+
+    result = normalize_generated(buf.getvalue())
+
+    assert (result.width, result.height) == (32, 24)
+    with Image.open(io.BytesIO(result.png)) as out:
+        assert out.format == "PNG"
+        assert out.mode == "RGB"
+        assert "icc_profile" not in out.info

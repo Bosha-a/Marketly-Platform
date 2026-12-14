@@ -116,6 +116,13 @@ class GenerationRepo:
         row["content_id"] = None
         return row
 
+    async def content_exists(self, content_id: UUID) -> bool:
+        """Return True when a ``content_items`` row with ``content_id`` is visible to the user."""
+        resp = await (
+            self._db.table("content_items").select("id").eq("id", str(content_id)).execute()
+        )
+        return bool(cast(list[dict[str, Any]], resp.data))
+
     async def is_canceled(self, generation_id: UUID) -> bool:
         """Return True when the generation is missing, canceled, or cancel-requested."""
         resp = await (

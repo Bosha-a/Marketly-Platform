@@ -1,7 +1,7 @@
 begin;
 \ir _support/helpers.psql
 
-select plan(19);
+select plan(20);
 
 select pg_temp.create_user('gen-a@example.test') as user_a \gset
 select pg_temp.create_user('gen-b@example.test') as user_b \gset

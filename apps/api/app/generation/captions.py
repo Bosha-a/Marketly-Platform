@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*\n(.*?)\n```\s*$", re.DOTALL | re.IGNORECASE)
 _HASHTAG_STRIP_RE = re.compile(r"[\s#]+")
+_MARK_CATEGORIES = frozenset({"Mn", "Mc", "Me"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +68,18 @@ def parse_caption(raw: str) -> ParsedCaption:
             PROVIDER_BAD_RESPONSE, detail="hashtags field must be a list of strings"
         )
 
+    if not all(_is_valid_unicode(text) for text in (caption, *hashtags)):
+        raise ProviderError(PROVIDER_BAD_RESPONSE, detail="caption contains invalid unicode")
+
     return ParsedCaption(caption=caption, hashtags=hashtags)
+
+
+def _is_valid_unicode(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def utf16_len(text: str) -> int:
@@ -97,6 +109,7 @@ def _is_cluster_extender(ch: str) -> bool:
     cp = ord(ch)
     return (
         unicodedata.combining(ch) != 0
+        or unicodedata.category(ch) in _MARK_CATEGORIES
         or cp == 0x200D
         or (0xFE00 <= cp <= 0xFE0F)
         or (0xE0100 <= cp <= 0xE01EF)
@@ -167,15 +180,15 @@ def fit_caption(
             len(hashtags),
         )
 
-    suffix = f"\n\n{' '.join(hashtags)}" if hashtags else ""
-    if utf16_len(parsed.caption + suffix) <= spec.caption_hard_limit:
-        return ParsedCaption(caption=parsed.caption, hashtags=hashtags)
-
-    budget = spec.caption_hard_limit - utf16_len(suffix) - 1
-    while budget < 0 and hashtags:
-        hashtags.pop()
+    while True:
         suffix = f"\n\n{' '.join(hashtags)}" if hashtags else ""
+        if utf16_len(parsed.caption + suffix) <= spec.caption_hard_limit:
+            return ParsedCaption(caption=parsed.caption, hashtags=hashtags)
         budget = spec.caption_hard_limit - utf16_len(suffix) - 1
+        if budget > 0 or not hashtags:
+            break
+        # Tags alone leave no room for any caption text: drop the last tag and retry.
+        hashtags.pop()
 
     if budget <= 0:
         return ParsedCaption(caption="…", hashtags=[])

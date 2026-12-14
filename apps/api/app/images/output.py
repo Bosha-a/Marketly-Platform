@@ -54,6 +54,10 @@ def normalize_generated(data: bytes) -> GeneratedImage:
 
             icc_profile = opened.info.get("icc_profile") or transposed.info.get("icc_profile")
             prepared = _prepare_mode(transposed, sniffed)
+            if prepared.mode == "CMYK":
+                # PNG cannot store CMYK; the CMYK ICC profile no longer applies after conversion.
+                prepared = prepared.convert("RGB")
+                icc_profile = None
             prepared.info = {k: v for k, v in prepared.info.items() if k in _KEPT_INFO_KEYS}
 
             out_buf = io.BytesIO()

@@ -62,6 +62,13 @@ class InMemoryGenerationRepo:
         assert str(generation_id) == str(self.row["id"])
         return self.canceled
 
+    async def content_exists(self, content_id: UUID) -> bool:
+        return any(
+            content is not None and content["id"] == str(content_id)
+            for status, _, content in self.finish_calls
+            if self.row["status"] == status
+        )
+
 
 @dataclass
 class FakeStorage:
@@ -352,3 +359,48 @@ async def test_unexpected_error_marks_generation_failed_instead_of_stuck_running
     assert error["code"] == "internal.error"
     assert content is None
     assert repo.row["status"] == "failed"
+
+
+class _LostReplyRepo(InMemoryGenerationRepo):
+    """Repo whose finish RPC commits (or not) and then loses the reply."""
+
+    commit_before_error: bool = True
+
+    async def finish(
+        self,
+        generation_id: UUID,
+        status: str,
+        error: dict[str, Any] | None,
+        content: dict[str, Any] | None,
+    ) -> bool:
+        if self.commit_before_error and status != "failed":
+            await super().finish(generation_id, status, error, content)
+        else:
+            self.finish_calls.append((status, error, content))
+        raise ConnectionError("reply lost")
+
+
+@pytest.mark.parametrize("committed", [True, False])
+async def test_finish_with_unknown_outcome_keeps_image_only_if_committed(committed: bool) -> None:
+    gen = _sample_gen(uuid4())
+    repo = _LostReplyRepo(gen)
+    repo.commit_before_error = committed
+    storage = FakeStorage()
+
+    with pytest.raises(ConnectionError):
+        await run_generation(
+            gen,
+            api_key=SecretStr("fake-ok-key-123456"),
+            key_revision=uuid4(),
+            adapter=FakeAdapter(Provider.GEMINI),
+            repo=repo,  # type: ignore[arg-type]
+            storage=storage,  # type: ignore[arg-type]
+            credentials=FakeCredentials(),  # type: ignore[arg-type]
+        )
+
+    uploaded_path = storage.uploads[0][0]
+    if committed:
+        assert repo.row["status"] == "succeeded"
+        assert storage.removals == []
+    else:
+        assert storage.removals == [[uploaded_path]]

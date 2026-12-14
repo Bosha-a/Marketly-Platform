@@ -115,3 +115,37 @@ async def test_shutdown_waits_then_cancels_remaining() -> None:
     assert stuck_task.cancelled()
     assert not runner.has_task(quick_id)
     assert not runner.has_task(stuck_id)
+
+
+async def test_shutdown_bounds_cancellation_cleanup_by_total_deadline() -> None:
+    runner = JobRunner()
+    cleaned = False
+
+    async def _quick_cleanup() -> None:
+        nonlocal cleaned
+        try:
+            await asyncio.sleep(10.0)
+        except asyncio.CancelledError:
+            await asyncio.sleep(0.01)
+            cleaned = True
+            raise
+
+    async def _hanging_cleanup() -> None:
+        try:
+            await asyncio.sleep(10.0)
+        except asyncio.CancelledError:
+            await asyncio.sleep(10.0)
+
+    quick = runner.submit(uuid4(), _quick_cleanup())
+    hanging = runner.submit(uuid4(), _hanging_cleanup())
+
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    await runner.shutdown(timeout=0.3, cleanup_timeout=0.1)
+    elapsed = loop.time() - started
+
+    assert elapsed < 0.6
+    assert cleaned is True
+    assert quick.cancelled()
+    assert not hanging.done()
+    hanging.cancel()

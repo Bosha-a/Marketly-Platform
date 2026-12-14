@@ -10,7 +10,9 @@ import unicodedata
 import pytest
 
 from app.domain.platforms import PLATFORMS, PlatformSpec
-from app.generation.captions import ParsedCaption, fit_caption, utf16_len
+from app.errors import PROVIDER_BAD_RESPONSE
+from app.generation.captions import ParsedCaption, fit_caption, parse_caption, utf16_len
+from app.providers.errors import ProviderError
 from app.schemas.brand_kits import Platform
 
 _TAG_RE = re.compile(r"^#[^\s#]+$")
@@ -169,3 +171,40 @@ def test_fit_caption_random_sweep() -> None:
         parsed = ParsedCaption(caption=caption, hashtags=raw_tags)
         out = fit_caption(parsed, spec, include_hashtags)
         _assert_postconditions(parsed, out, spec, include_hashtags)
+
+
+def test_oversized_hashtag_dropped_and_fitting_caption_kept_unchanged() -> None:
+    ig = PLATFORMS[Platform.INSTAGRAM]
+    giant = "#" + "x" * 2300
+    parsed = ParsedCaption("Short launch copy that fits.", ["#coffee", giant])
+    out = fit_caption(parsed, ig, True)
+    assert out.caption == parsed.caption
+    assert out.hashtags == ["#coffee"]
+
+    alone = fit_caption(ParsedCaption("Only caption.", [giant]), ig, True)
+    assert alone.caption == "Only caption."
+    assert alone.hashtags == []
+
+
+def test_spacing_marks_never_split_from_base() -> None:
+    ig = PLATFORMS[Platform.INSTAGRAM]
+    exact = ParsedCaption("कि" * 1100, [])
+    assert fit_caption(exact, ig, False).caption == exact.caption
+
+    over = fit_caption(ParsedCaption("कि" * 1200, []), ig, False)
+    assert utf16_len(over.caption) <= 2200
+    assert over.caption.endswith("…")
+    assert over.caption[:-1].replace("कि", "") == ""
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '{"caption": "bad \\ud800 text", "hashtags": []}',
+        '{"caption": "fine", "hashtags": ["#ok", "#\\udc00"]}',
+    ],
+)
+def test_parse_caption_rejects_unpaired_surrogates(raw: str) -> None:
+    with pytest.raises(ProviderError) as exc_info:
+        parse_caption(raw)
+    assert exc_info.value.code == PROVIDER_BAD_RESPONSE

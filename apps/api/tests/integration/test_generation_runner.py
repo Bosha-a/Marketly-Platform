@@ -90,6 +90,7 @@ async def test_happy_path_stages(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     observed_states: list[tuple[str, str | None]] = []
+    finish_observed = asyncio.Event()
     orig_mark_running = GenerationRepo.mark_running
     orig_finish = GenerationRepo.finish
 
@@ -109,6 +110,7 @@ async def test_happy_path_stages(
         ok = await orig_finish(self, gen_id, status, error, content)
         if ok:
             observed_states.append((status, None))
+            finish_observed.set()
         return ok
 
     monkeypatch.setattr(GenerationRepo, "mark_running", spy_mark_running)
@@ -138,6 +140,7 @@ async def test_happy_path_stages(
         assert final["status"] == "succeeded"
         assert final["stage"] is None
         assert final["content_id"] is not None
+        await asyncio.wait_for(finish_observed.wait(), timeout=5.0)
         assert observed_states == [
             ("queued", None),
             ("running", "caption"),

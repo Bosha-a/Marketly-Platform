@@ -98,16 +98,29 @@ class JobRunner:
             return False
         return task.cancel()
 
-    async def shutdown(self, timeout: float = 10.0) -> None:
-        """Wait up to ``timeout`` seconds for running tasks, then cancel any remaining ones."""
+    async def shutdown(self, timeout: float = 10.0, cleanup_timeout: float = 2.0) -> None:
+        """Drain, cancel, and clean up running tasks within a total of ``timeout`` seconds.
+
+        Tasks get ``timeout`` minus the cleanup budget to finish normally. The rest are
+        cancelled and get the remaining time to run their cleanup; any still running at
+        the deadline are abandoned so shutdown never outlives the process grace period.
+        """
         pending = [task for task in self._tasks.values() if not task.done()]
         if not pending:
             return
-        _done, still_pending = await asyncio.wait(pending, timeout=timeout)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        cleanup_budget = min(cleanup_timeout, timeout / 2)
+        _done, still_pending = await asyncio.wait(pending, timeout=timeout - cleanup_budget)
+        if not still_pending:
+            return
         for task in still_pending:
             task.cancel()
-        if still_pending:
-            await asyncio.gather(*still_pending, return_exceptions=True)
+        _done, abandoned = await asyncio.wait(
+            still_pending, timeout=max(0.0, deadline - loop.time())
+        )
+        if abandoned:
+            logger.warning("generation_jobs_abandoned_at_shutdown count=%d", len(abandoned))
 
 
 async def _safe_remove(storage: GeneratedImageStorage, paths: list[str]) -> None:
@@ -115,6 +128,30 @@ async def _safe_remove(storage: GeneratedImageStorage, paths: list[str]) -> None
         await storage.remove(paths)
     except Exception:
         logger.warning("Failed to remove discarded generated image(s)", exc_info=True)
+
+
+async def _remove_unless_committed(
+    repo: GenerationRepo,
+    storage: GeneratedImageStorage,
+    content_id: UUID,
+    image_path: str,
+) -> None:
+    """Remove ``image_path`` only if no committed content row references it.
+
+    If the check itself fails, keep the object: an orphaned file is recoverable,
+    a content row whose image was deleted is not.
+    """
+    try:
+        committed = await repo.content_exists(content_id)
+    except Exception:
+        logger.warning(
+            "Could not confirm finish outcome; keeping generated image content_id=%s",
+            content_id,
+            exc_info=True,
+        )
+        return
+    if not committed:
+        await _safe_remove(storage, [image_path])
 
 
 async def run_generation(
@@ -252,6 +289,7 @@ async def _run_generation_steps(
     image_path: str | None = None
     image_width: int | None = None
     image_height: int | None = None
+    finish_attempted = False
     finished = False
     try:
         if generated_img is not None:
@@ -277,10 +315,16 @@ async def _run_generation_steps(
             "image_height": image_height,
             "is_favorite": False,
         }
+        finish_attempted = True
         finished = await repo.finish(gen_id, final_status, image_error, content_payload)
         if not finished and image_path is not None:
+            # finish returned False: Postgres definitively refused, nothing references the image.
             await _safe_remove(storage, [image_path])
     except BaseException:
         if not finished and image_path is not None:
-            await _safe_remove(storage, [image_path])
+            if finish_attempted:
+                # The finish outcome is unknown (lost reply or cancellation): it may have committed.
+                await _remove_unless_committed(repo, storage, content_id, image_path)
+            else:
+                await _safe_remove(storage, [image_path])
         raise

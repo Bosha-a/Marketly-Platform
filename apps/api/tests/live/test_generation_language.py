@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-import pytest
-from pydantic import SecretStr
+from collections.abc import AsyncIterator
 
+import pytest
+from pydantic import AnyHttpUrl, SecretStr
+
+from app.config import Settings
 from app.domain.platforms import PLATFORMS
 from app.generation.captions import ParsedCaption, fit_caption, parse_caption
 from app.prompts import PROMPT_VERSION
 from app.prompts.builder import build_caption_prompt, max_output_chars_for_platform
-from app.providers import get_adapter
+from app.providers import close_http_client, get_adapter, open_http_client
 from app.providers.base import CaptionRequest
 from app.providers.catalog import CATALOG_DIR, ModelRegistry
 from app.providers.retry import call_with_retry
@@ -50,6 +53,29 @@ _SAMPLE_KIT = {
 }
 
 
+def _live_settings() -> Settings:
+    return Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        environment="development",
+        supabase_url=AnyHttpUrl("http://127.0.0.1:54321"),
+        supabase_anon_key=SecretStr("live-suite-placeholder"),
+        supabase_service_role_key=SecretStr("live-suite-placeholder"),
+        database_url=SecretStr("postgresql://postgres:postgres@127.0.0.1:54322/postgres"),
+        cors_origins=["http://localhost:3000"],
+        fake_providers=False,
+        git_sha="live-suite",
+    )
+
+
+@pytest.fixture
+async def live_http_client() -> AsyncIterator[None]:
+    await open_http_client()
+    try:
+        yield
+    finally:
+        await close_http_client()
+
+
 def _is_mostly_arabic(text: str) -> bool:
     letters = [ch for ch in text if ch.isalpha()]
     if not letters:
@@ -69,7 +95,10 @@ def _is_mostly_latin(text: str) -> bool:
 async def test_arabic_language_compliance_sc_005(
     live_keys: dict[Provider, SecretStr | None],
     live_report_collector: LiveReportCollector,
+    live_http_client: None,
 ) -> None:
+    _ = live_http_client
+    settings = _live_settings()
     registry = ModelRegistry.load(CATALOG_DIR / "models.toml", fake=False)
     text_models = [entry for entry in registry.enabled() if entry.kind == ModelKind.TEXT]
     assert text_models, "Expected at least one enabled text model in models.toml"
@@ -84,7 +113,7 @@ async def test_arabic_language_compliance_sc_005(
             continue
 
         any_ran = True
-        adapter = get_adapter(entry.provider)
+        adapter = get_adapter(entry.provider, settings=settings)
         arabic_passes = 0
 
         for brief in _ARABIC_BRIEFS:
@@ -138,9 +167,11 @@ async def test_arabic_language_compliance_sc_005(
                 deadline_s=60.0,
             )
             fitted = fit_caption(parsed, spec, True)
-            assert _is_mostly_latin(fitted.caption), (
-                f"{entry.id} did not follow English language override: {fitted.caption!r}"
-            )
+            if not _is_mostly_latin(fitted.caption):
+                live_report_collector.record(entry.id, "language:requested_override", "fail")
+                pytest.fail(
+                    f"{entry.id} did not follow English language override: {fitted.caption!r}"
+                )
         live_report_collector.record(entry.id, "language:requested_override", "pass")
 
     if not any_ran:

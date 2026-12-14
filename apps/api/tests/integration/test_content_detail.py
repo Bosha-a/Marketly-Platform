@@ -19,11 +19,14 @@ from tests.support.generations import wait_terminal
 
 pytestmark = pytest.mark.anyio
 
-_PNG_1X1 = (
-    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
-    b"\x08\x06\x00\x00\x00\x1f\x15c4\x00\x00\x00\rIDATx\x9cc`\x00\x00\x00"
-    b"\x02\x00\x01H\xaf\xa4q\x00\x00\x00\x00IEND\xaeB`\x82"
-)
+
+def _png_1x1() -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGBA", (1, 1), (17, 34, 51, 255)).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+_PNG_1X1 = _png_1x1()
 
 
 def _auth(token: str) -> dict[str, str]:
