@@ -1,0 +1,406 @@
+"""Unit tests for run_generation with an in-memory GenerationRepo fake (T021)."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+from pydantic import SecretStr
+
+from app.generation.runner import run_generation
+from app.images.output import GeneratedImage, normalize_generated
+from app.providers.base import CaptionRequest, ImageRequest
+from app.providers.errors import PROVIDER_MESSAGES, ProviderError
+from app.providers.fake import FakeAdapter
+from app.schemas.credentials import Provider
+
+pytestmark = pytest.mark.anyio
+
+
+@dataclass
+class InMemoryGenerationRepo:
+    """In-memory GenerationRepo fake recording every stage and finish call."""
+
+    row: dict[str, Any]
+    stages: list[tuple[str, str | None]] = field(default_factory=list)
+    finish_calls: list[tuple[str, dict[str, Any] | None, dict[str, Any] | None]] = field(
+        default_factory=list
+    )
+    canceled: bool = False
+    finish_result: bool = True
+
+    async def mark_running(self, generation_id: UUID, stage: str) -> bool:
+        assert str(generation_id) == str(self.row["id"])
+        if self.canceled:
+            return False
+        self.row["status"] = "running"
+        self.row["stage"] = stage
+        self.stages.append(("running", stage))
+        return True
+
+    async def finish(
+        self,
+        generation_id: UUID,
+        status: str,
+        error: dict[str, Any] | None,
+        content: dict[str, Any] | None,
+    ) -> bool:
+        assert str(generation_id) == str(self.row["id"])
+        self.finish_calls.append((status, error, content))
+        if not self.finish_result or self.canceled:
+            return False
+        self.row["status"] = status
+        self.row["stage"] = None
+        self.row["error"] = error
+        self.stages.append((status, None))
+        return True
+
+    async def is_canceled(self, generation_id: UUID) -> bool:
+        assert str(generation_id) == str(self.row["id"])
+        return self.canceled
+
+    async def content_exists(self, content_id: UUID) -> bool:
+        return any(
+            content is not None and content["id"] == str(content_id)
+            for status, _, content in self.finish_calls
+            if self.row["status"] == status
+        )
+
+
+@dataclass
+class FakeStorage:
+    uploads: list[tuple[str, bytes, str]] = field(default_factory=list)
+    removals: list[list[str]] = field(default_factory=list)
+
+    async def upload(self, path: str, data: bytes, content_type: str) -> None:
+        self.uploads.append((path, data, content_type))
+
+    async def remove(self, paths: list[str]) -> None:
+        self.removals.append(list(paths))
+
+
+class FakeCredentials:
+    def __init__(self) -> None:
+        self.invalidated: list[tuple[UUID, Provider, UUID]] = []
+
+    async def mark_invalid(
+        self,
+        user_id: UUID,
+        provider: Provider,
+        revision: UUID,
+        checked_at: Any = None,
+    ) -> None:
+        _ = checked_at
+        self.invalidated.append((user_id, provider, revision))
+
+
+def _sample_gen(user_id: UUID) -> dict[str, Any]:
+    return {
+        "id": str(uuid4()),
+        "user_id": str(user_id),
+        "platform": "instagram",
+        "provider": "gemini",
+        "text_model": "fake-gemini-text",
+        "image_model": "fake-gemini-image",
+        "brief": "Launch our seasonal iced latte with oat milk.",
+        "goal": "promotion",
+        "call_to_action": "Try it today",
+        "include_hashtags": True,
+        "output": "caption_and_image",
+        "prompt_version": "v1",
+        "brand_kit_snapshot": {
+            "id": str(uuid4()),
+            "name": "Cafe Kit",
+            "colors": [{"hex": "#112233", "role": "primary"}],
+            "fonts": {
+                "heading": {"family": "Inter", "fallback": "sans-serif"},
+                "body": {"family": "Inter", "fallback": "sans-serif"},
+            },
+            "logos": [],
+        },
+        "status": "queued",
+        "stage": None,
+    }
+
+
+async def test_run_generation_happy_path_stage_order_and_pipeline() -> None:
+    user_id = uuid4()
+    gen = _sample_gen(user_id)
+    repo = InMemoryGenerationRepo(gen)
+    storage = FakeStorage()
+    creds = FakeCredentials()
+
+    seen_pipeline_inputs: list[bytes] = []
+
+    def _pipeline(data: bytes) -> GeneratedImage:
+        seen_pipeline_inputs.append(data)
+        return normalize_generated(data)
+
+    adapter = FakeAdapter(Provider.GEMINI)
+    await run_generation(
+        gen,
+        api_key=SecretStr("fake-ok-key-123456"),
+        key_revision=uuid4(),
+        adapter=adapter,
+        repo=repo,  # type: ignore[arg-type]
+        storage=storage,  # type: ignore[arg-type]
+        credentials=creds,  # type: ignore[arg-type]
+        image_pipeline=_pipeline,
+    )
+
+    assert repo.stages == [
+        ("running", "caption"),
+        ("running", "image"),
+        ("running", "saving"),
+        ("succeeded", None),
+    ]
+    assert len(seen_pipeline_inputs) == 1
+    assert len(storage.uploads) == 1
+    upload_path, _, content_type = storage.uploads[0]
+    assert content_type == "image/png"
+    assert upload_path.startswith(f"{user_id}/{gen['id']}/")
+    assert len(repo.finish_calls) == 1
+    status, error, content = repo.finish_calls[0]
+    assert status == "succeeded"
+    assert error is None
+    assert content is not None
+    assert content["caption"] == content["original_caption"]
+    assert content["image_path"] == upload_path
+    assert content["image_width"] == 1024
+    assert content["image_height"] == 1024
+    assert content["is_favorite"] is False
+    assert isinstance(CaptionRequest, type) and isinstance(ImageRequest, type)
+
+
+async def test_cancel_observed_after_caption_stops_image_stage() -> None:
+    user_id = uuid4()
+    gen = _sample_gen(user_id)
+    repo = InMemoryGenerationRepo(gen)
+    storage = FakeStorage()
+    creds = FakeCredentials()
+    inner = FakeAdapter(Provider.GEMINI)
+    image_called = False
+
+    class CancelDuringCaptionAdapter:
+        provider = Provider.GEMINI
+
+        async def verify_credentials(self, key: SecretStr, *, timeout_s: float) -> None:
+            await inner.verify_credentials(key, timeout_s=timeout_s)
+
+        async def generate_caption(
+            self, key: SecretStr, req: CaptionRequest, *, timeout_s: float
+        ) -> Any:
+            res = await inner.generate_caption(key, req, timeout_s=timeout_s)
+            repo.canceled = True
+            return res
+
+        async def generate_image(
+            self, key: SecretStr, req: ImageRequest, *, timeout_s: float
+        ) -> Any:
+            nonlocal image_called
+            image_called = True
+            return await inner.generate_image(key, req, timeout_s=timeout_s)
+
+    await run_generation(
+        gen,
+        api_key=SecretStr("fake-ok-key-123456"),
+        key_revision=uuid4(),
+        adapter=CancelDuringCaptionAdapter(),
+        repo=repo,  # type: ignore[arg-type]
+        storage=storage,  # type: ignore[arg-type]
+        credentials=creds,  # type: ignore[arg-type]
+    )
+
+    assert not image_called
+    assert repo.finish_calls == []
+    assert storage.uploads == []
+
+
+async def test_finish_returning_false_triggers_object_removal() -> None:
+    user_id = uuid4()
+    gen = _sample_gen(user_id)
+    repo = InMemoryGenerationRepo(gen, finish_result=False)
+    storage = FakeStorage()
+    creds = FakeCredentials()
+
+    await run_generation(
+        gen,
+        api_key=SecretStr("fake-ok-key-123456"),
+        key_revision=uuid4(),
+        adapter=FakeAdapter(Provider.GEMINI),
+        repo=repo,  # type: ignore[arg-type]
+        storage=storage,  # type: ignore[arg-type]
+        credentials=creds,  # type: ignore[arg-type]
+    )
+
+    assert len(storage.uploads) == 1
+    uploaded_path = storage.uploads[0][0]
+    assert storage.removals == [[uploaded_path]]
+
+
+async def test_cancelled_error_during_call_ends_without_writing_status() -> None:
+    user_id = uuid4()
+    gen = _sample_gen(user_id)
+    repo = InMemoryGenerationRepo(gen)
+    storage = FakeStorage()
+    creds = FakeCredentials()
+
+    class CancelledCaptionAdapter:
+        provider = Provider.GEMINI
+
+        async def verify_credentials(self, key: SecretStr, *, timeout_s: float) -> None:
+            _ = (key, timeout_s)
+
+        async def generate_caption(
+            self, key: SecretStr, req: CaptionRequest, *, timeout_s: float
+        ) -> Any:
+            _ = (key, req, timeout_s)
+            raise asyncio.CancelledError
+
+        async def generate_image(
+            self, key: SecretStr, req: ImageRequest, *, timeout_s: float
+        ) -> Any:
+            raise AssertionError("should not reach image")
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_generation(
+            gen,
+            api_key=SecretStr("fake-ok-key-123456"),
+            key_revision=uuid4(),
+            adapter=CancelledCaptionAdapter(),
+            repo=repo,  # type: ignore[arg-type]
+            storage=storage,  # type: ignore[arg-type]
+            credentials=creds,  # type: ignore[arg-type]
+        )
+
+    assert repo.finish_calls == []
+    assert repo.stages == [("running", "caption")]
+
+
+async def test_image_failure_saves_caption_only_and_marks_partial_and_invalid_key() -> None:
+    user_id = uuid4()
+    gen = _sample_gen(user_id)
+    repo = InMemoryGenerationRepo(gen)
+    storage = FakeStorage()
+    creds = FakeCredentials()
+    rev = uuid4()
+    inner = FakeAdapter(Provider.GEMINI)
+
+    class InvalidImageAdapter:
+        provider = Provider.GEMINI
+
+        async def verify_credentials(self, key: SecretStr, *, timeout_s: float) -> None:
+            await inner.verify_credentials(key, timeout_s=timeout_s)
+
+        async def generate_caption(
+            self, key: SecretStr, req: CaptionRequest, *, timeout_s: float
+        ) -> Any:
+            return await inner.generate_caption(key, req, timeout_s=timeout_s)
+
+        async def generate_image(
+            self, key: SecretStr, req: ImageRequest, *, timeout_s: float
+        ) -> Any:
+            _ = (key, req, timeout_s)
+            raise ProviderError("provider.invalid_credentials")
+
+    await run_generation(
+        gen,
+        api_key=SecretStr("fake-ok-key-123456"),
+        key_revision=rev,
+        adapter=InvalidImageAdapter(),
+        repo=repo,  # type: ignore[arg-type]
+        storage=storage,  # type: ignore[arg-type]
+        credentials=creds,  # type: ignore[arg-type]
+    )
+
+    assert creds.invalidated == [(user_id, Provider.GEMINI, rev)]
+    assert len(repo.finish_calls) == 1
+    status, error, content = repo.finish_calls[0]
+    assert status == "partially_succeeded"
+    assert error is not None
+    assert error["code"] == "provider.invalid_credentials"
+    assert error["message"] == PROVIDER_MESSAGES["provider.invalid_credentials"]
+    assert content is not None
+    assert content["image_path"] is None
+    assert content["image_width"] is None
+    assert content["image_height"] is None
+
+
+async def test_unexpected_error_marks_generation_failed_instead_of_stuck_running() -> None:
+    user_id = uuid4()
+    gen = _sample_gen(user_id)
+    repo = InMemoryGenerationRepo(gen)
+    creds = FakeCredentials()
+
+    class BrokenStorage(FakeStorage):
+        async def upload(self, path: str, data: bytes, content_type: str) -> None:
+            raise RuntimeError("storage unavailable")
+
+    storage = BrokenStorage()
+
+    with pytest.raises(RuntimeError, match="storage unavailable"):
+        await run_generation(
+            gen,
+            api_key=SecretStr("fake-ok-key-123456"),
+            key_revision=uuid4(),
+            adapter=FakeAdapter(Provider.GEMINI),
+            repo=repo,  # type: ignore[arg-type]
+            storage=storage,  # type: ignore[arg-type]
+            credentials=creds,  # type: ignore[arg-type]
+        )
+
+    assert len(repo.finish_calls) == 1
+    status, error, content = repo.finish_calls[0]
+    assert status == "failed"
+    assert error is not None
+    assert error["code"] == "internal.error"
+    assert content is None
+    assert repo.row["status"] == "failed"
+
+
+class _LostReplyRepo(InMemoryGenerationRepo):
+    """Repo whose finish RPC commits (or not) and then loses the reply."""
+
+    commit_before_error: bool = True
+
+    async def finish(
+        self,
+        generation_id: UUID,
+        status: str,
+        error: dict[str, Any] | None,
+        content: dict[str, Any] | None,
+    ) -> bool:
+        if self.commit_before_error and status != "failed":
+            await super().finish(generation_id, status, error, content)
+        else:
+            self.finish_calls.append((status, error, content))
+        raise ConnectionError("reply lost")
+
+
+@pytest.mark.parametrize("committed", [True, False])
+async def test_finish_with_unknown_outcome_keeps_image_only_if_committed(committed: bool) -> None:
+    gen = _sample_gen(uuid4())
+    repo = _LostReplyRepo(gen)
+    repo.commit_before_error = committed
+    storage = FakeStorage()
+
+    with pytest.raises(ConnectionError):
+        await run_generation(
+            gen,
+            api_key=SecretStr("fake-ok-key-123456"),
+            key_revision=uuid4(),
+            adapter=FakeAdapter(Provider.GEMINI),
+            repo=repo,  # type: ignore[arg-type]
+            storage=storage,  # type: ignore[arg-type]
+            credentials=FakeCredentials(),  # type: ignore[arg-type]
+        )
+
+    uploaded_path = storage.uploads[0][0]
+    if committed:
+        assert repo.row["status"] == "succeeded"
+        assert storage.removals == []
+    else:
+        assert storage.removals == [[uploaded_path]]

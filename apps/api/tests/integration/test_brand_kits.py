@@ -284,6 +284,7 @@ async def test_delete_keeps_generation_snapshot(
                     "goal": "awareness",
                     "include_hashtags": True,
                     "output": "caption",
+                    "prompt_version": "v1",
                     "status": "succeeded",
                 }
             )

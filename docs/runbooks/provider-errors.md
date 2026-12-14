@@ -36,6 +36,9 @@ Feature `006-ai-provider-integration` normalizes all Google Gemini and OpenAI fa
 - `call_with_retry()` logs only `provider_retry code=<code> attempt=<n>` (`WARNING`) and never logs keys, headers, or provider bodies.
 - `CredentialsService` logs only `credential_verification_failed provider=<provider> code=<code>` (`WARNING`).
 - Every adapter raises mapped `ProviderError` instances outside exception handlers so `__cause__` and `__context__` never hold `httpx.Request` or `httpx.Response` references.
+- **Generation job errors & log lookup (`010-post-generation`)**:
+  - When a background job fails (`failed` or `partially_succeeded`), `run_generation()` (`apps/api/app/generation/runner.py`) stores `error_body(err)` (`{code, message, details}` built from `PROVIDER_MESSAGES`, never raw provider text) in `public.generations.error` via `public.finish_generation`. `GET /api/v1/generations/{generation_id}` populates `ErrorBody.request_id` at read time.
+  - Background task failures in `JobRunner` log `generation_job_failed generation_id=<uuid>` through the redacting logger; search logs by `generation_id=<uuid>` to correlate a user-reported failure with its job trace.
 
 ## Adding a New Provider Checklist (`FR-002`)
 

@@ -33,7 +33,7 @@ _ALLOWED_PUBLIC_EXPORTS = {
     "Selection",
     "get_registry",
 }
-_LIFESPAN_EXPORTS = {"open_http_client", "close_http_client", "get_registry"}
+_LIFESPAN_EXPORTS = {"open_http_client", "close_http_client", "get_registry", "get_adapter"}
 
 
 def scan_provider_layering(source: str, rel_path: str) -> list[str]:
@@ -50,7 +50,7 @@ def scan_provider_layering(source: str, rel_path: str) -> list[str]:
                 )
 
     tree = ast.parse(source, filename=rel_path)
-    in_services = rel_path.startswith("app/services/")
+    in_services = rel_path.startswith(("app/services/", "app/generation/"))
     in_main = rel_path == "app/main.py"
 
     for node in ast.walk(tree):

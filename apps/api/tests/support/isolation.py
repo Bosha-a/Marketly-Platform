@@ -302,6 +302,7 @@ async def seed_all(
                     "goal": "awareness",
                     "include_hashtags": True,
                     "output": "caption_and_image",
+                    "prompt_version": "v1",
                     "status": "succeeded",
                 }
             )
