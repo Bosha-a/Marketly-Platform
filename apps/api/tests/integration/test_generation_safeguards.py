@@ -324,6 +324,62 @@ async def test_concurrent_limit_4th_while_3_slow_jobs_running_returns_429(
             await api.post(f"/api/v1/generations/{gid}/cancel", headers=_auth(user_a.token))
 
 
+async def test_owner_marking_rows_finished_cannot_free_concurrent_slots(
+    api: httpx.AsyncClient,
+    user_a: TestUser,
+    integration_settings: Settings,
+) -> None:
+    """Owners may write their own rows' status; the 4th start stays refused while jobs run."""
+    kit_a = await _create_kit(api, user_a)
+    await _save_key(api, user_a, "gemini", "fake-slow")
+
+    active_ids: list[str] = []
+    for i in range(3):
+        res = await api.post(
+            "/api/v1/generations",
+            headers=_auth(user_a.token),
+            json=_gen_body(kit_a, brief=f"Slow job #{i} that the owner will mark failed."),
+        )
+        assert res.status_code == 202
+        active_ids.append(res.json()["id"])
+
+    before = await api.post(
+        "/api/v1/generations",
+        headers=_auth(user_a.token),
+        json=_gen_body(kit_a, brief="Fourth job before the status writes."),
+    )
+    assert before.status_code == 429
+    assert before.json()["error"]["code"] == "rate_limited.concurrent"
+
+    # The owner closes all three rows directly through PostgREST, under RLS.
+    db = user_db_for(user_a.id, SecretStr(user_a.token), integration_settings)
+    try:
+        updated = await (
+            db.table("generations")
+            .update(
+                {
+                    "status": "failed",
+                    "stage": None,
+                    "finished_at": datetime.now(UTC).isoformat(),
+                }
+            )
+            .in_("id", active_ids)
+            .execute()
+        )
+        assert len(updated.data) == 3
+    finally:
+        await db.aclose()
+
+    after = await api.post(
+        "/api/v1/generations",
+        headers=_auth(user_a.token),
+        json=_gen_body(kit_a, brief="Fourth job after the status writes."),
+    )
+    assert after.status_code == 429
+    assert after.headers["Retry-After"] == "10"
+    assert after.json()["error"]["code"] == "rate_limited.concurrent"
+
+
 async def test_concurrent_race_at_9_starts_allows_exactly_one_202(
     api: httpx.AsyncClient,
     user_a: TestUser,

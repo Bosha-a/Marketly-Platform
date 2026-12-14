@@ -90,6 +90,16 @@ def _to_out(row: dict[str, Any]) -> GenerationOut:
     )
 
 
+def _concurrent_limit_error(retry_after_s: int) -> ApiError:
+    return ApiError(
+        status=429,
+        code=RATE_LIMITED_CONCURRENT,
+        message=RATE_LIMITED_CONCURRENT_MESSAGE,
+        details={"retry_after_s": retry_after_s},
+        headers={"Retry-After": str(retry_after_s)},
+    )
+
+
 class GenerationService:
     """User-scoped orchestration for starting and polling post generation jobs."""
 
@@ -168,25 +178,27 @@ class GenerationService:
                 )
         stored_key = await self._credentials.get_key_for_job(self._user.id, selection.provider)
 
+        row_payload: dict[str, Any] = {
+            "id": str(uuid4()),
+            "brand_kit_id": str(req.brand_kit_id),
+            "brand_kit_snapshot": kit_snapshot,
+            "platform": req.platform.value,
+            "provider": selection.provider.value,
+            "text_model": selection.text_model,
+            "image_model": selection.image_model,
+            "brief": req.brief,
+            "goal": req.goal,
+            "call_to_action": req.call_to_action,
+            "include_hashtags": req.include_hashtags,
+            "output": req.output,
+            "logo_overlay": (
+                req.logo_overlay.model_dump(mode="json") if req.logo_overlay else None
+            ),
+            "prompt_version": PROMPT_VERSION,
+        }
+
         result = await self._repo.start(
-            {
-                "id": str(uuid4()),
-                "brand_kit_id": str(req.brand_kit_id),
-                "brand_kit_snapshot": kit_snapshot,
-                "platform": req.platform.value,
-                "provider": selection.provider.value,
-                "text_model": selection.text_model,
-                "image_model": selection.image_model,
-                "brief": req.brief,
-                "goal": req.goal,
-                "call_to_action": req.call_to_action,
-                "include_hashtags": req.include_hashtags,
-                "output": req.output,
-                "logo_overlay": (
-                    req.logo_overlay.model_dump(mode="json") if req.logo_overlay else None
-                ),
-                "prompt_version": PROMPT_VERSION,
-            },
+            row_payload,
             idem_key,
             request_hash,
         )
@@ -212,26 +224,34 @@ class GenerationService:
             )
 
         if result.outcome == "rate_limited.concurrent":
-            delay = result.retry_after_s if result.retry_after_s is not None else 10
-            raise ApiError(
-                status=429,
-                code=RATE_LIMITED_CONCURRENT,
-                message=RATE_LIMITED_CONCURRENT_MESSAGE,
-                details={"retry_after_s": delay},
-                headers={"Retry-After": str(delay)},
+            raise _concurrent_limit_error(
+                result.retry_after_s if result.retry_after_s is not None else 10
             )
 
         if result.outcome != "created" or result.row is None:
             raise ApiError(status=500, code=INTERNAL_ERROR, message=INTERNAL_ERROR_MESSAGE)
 
         row = result.row
-        adapter = self._adapter_factory(selection.provider, settings=self._settings)
         gen_id = UUID(str(row["id"]))
+        # start_generation counts rows whose status the owner can write, so the database can
+        # admit a 4th job while 3 provider calls still run. The in-process slot is the bound
+        # that client writes can't lift: without one, the new row is canceled and refused.
+        if not self._job_runner.reserve(self._user.id):
+            await self._repo.cancel(gen_id)
+            raise _concurrent_limit_error(10)
+        try:
+            adapter = self._adapter_factory(selection.provider, settings=self._settings)
+            out = _to_out(row)
+        except BaseException:
+            self._job_runner.release(self._user.id)
+            raise
+        # From here the task owns the slot and frees it when it ends.
         self._job_runner.submit(
             gen_id,
             self._execute_job(row, stored_key, adapter),
+            user_id=self._user.id,
         )
-        return _to_out(row), False
+        return out, False
 
     async def _execute_job(
         self,

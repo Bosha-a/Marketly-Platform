@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -18,6 +19,7 @@ from app.errors import (
     ApiError,
 )
 from app.generation.idempotency import GENERATION_CREATE_SCOPE, request_hash_for
+from app.generation.runner import JobRunner
 from app.generation.service import GenerationService
 from app.repositories.generations import StartResult
 from app.schemas.brand_kits import Platform
@@ -101,14 +103,25 @@ class _StubRepo:
         assert self.start_result is not None
         return self.start_result
 
+    async def cancel(self, generation_id: UUID) -> dict[str, Any] | None:
+        self.calls.append(f"cancel:{generation_id}")
+        return None
 
-@dataclass
-class _StubRunner:
-    submitted: list[UUID] = field(default_factory=list)
 
-    def submit(self, gen_id: UUID, coro: Any) -> None:
+class _StubRunner(JobRunner):
+    """Real slot accounting; submitted jobs are recorded, never run, and keep their slot."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.submitted: list[UUID] = []
+        self.submitted_users: list[UUID | None] = []
+
+    def submit(  # type: ignore[override]
+        self, gen_id: UUID, coro: Any, *, user_id: UUID | None = None
+    ) -> None:
         coro.close()
         self.submitted.append(gen_id)
+        self.submitted_users.append(user_id)
 
 
 class _FailIfCalledRegistry:
@@ -366,3 +379,76 @@ async def test_replay_succeeds_even_when_token_under_360s() -> None:
     assert replayed is True
     assert out.id == _GEN_ID
     assert runner.submitted == []
+
+
+def _svc_for(repo: _StubRepo, runner: _StubRunner) -> GenerationService:
+    return GenerationService(
+        repo=repo,  # type: ignore[arg-type]
+        user=_make_user(),
+        settings=_make_settings(),
+        registry=_PassRegistry(),  # type: ignore[arg-type]
+        brand_kits=_PassBrandKits(),  # type: ignore[arg-type]
+        credentials=_PassCreds(),  # type: ignore[arg-type]
+        job_runner=runner,
+        adapter_factory=lambda *_a, **_kw: None,  # type: ignore[arg-type,return-value]
+    )
+
+
+async def test_in_process_slots_refuse_and_cancel_a_fourth_admitted_job() -> None:
+    """Owners can mark their own rows finished, so the DB count alone can't bound jobs."""
+    req = _sample_req()
+    repo = _StubRepo(start_result=StartResult(outcome="created", row=_gen_row("a" * 64, "queued")))
+    runner = _StubRunner()
+    for _ in range(3):
+        assert runner.reserve(_USER_ID)
+
+    with pytest.raises(ApiError) as exc_info:
+        await _svc_for(repo, runner).start(req, None)
+    err = exc_info.value
+    assert err.status == 429
+    assert err.code == RATE_LIMITED_CONCURRENT
+    assert err.headers == {"Retry-After": "10"}
+    # The database admitted a row the process can't run, so it's canceled, not left queued.
+    assert repo.calls == ["start", f"cancel:{_GEN_ID}"]
+    assert runner.submitted == []
+    assert runner.active_count(_USER_ID) == 3
+
+
+async def test_created_job_keeps_its_slot_and_is_bound_to_the_user() -> None:
+    req = _sample_req()
+    row = {**_gen_row("a" * 64, "queued"), "id": str(uuid4()), "content_id": None}
+    repo = _StubRepo(start_result=StartResult(outcome="created", row=row))
+    runner = _StubRunner()
+
+    await _svc_for(repo, runner).start(req, None)
+    assert runner.submitted_users == [_USER_ID]
+    assert runner.active_count(_USER_ID) == 1
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        StartResult(outcome="replayed", row=_gen_row("a" * 64)),
+        StartResult(outcome="key_reused"),
+        StartResult(outcome="rate_limited.per_minute", retry_after_s=5),
+        StartResult(outcome="rate_limited.concurrent", retry_after_s=10),
+    ],
+)
+async def test_slot_is_released_when_no_job_starts(result: StartResult) -> None:
+    repo = _StubRepo(start_result=result)
+    runner = _StubRunner()
+    with contextlib.suppress(ApiError):
+        await _svc_for(repo, runner).start(_sample_req(), None)
+    assert runner.submitted == []
+    assert runner.active_count(_USER_ID) == 0
+
+
+async def test_slot_is_released_when_start_generation_raises() -> None:
+    class _BoomRepo(_StubRepo):
+        async def start(self, *_args: Any, **_kwargs: Any) -> StartResult:
+            raise RuntimeError("connection reset")
+
+    runner = _StubRunner()
+    with pytest.raises(RuntimeError):
+        await _svc_for(_BoomRepo(), runner).start(_sample_req(), None)
+    assert runner.active_count(_USER_ID) == 0

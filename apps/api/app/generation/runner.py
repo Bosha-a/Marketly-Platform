@@ -111,22 +111,69 @@ def _logo_missing_error(kind: str) -> dict[str, Any]:
     }
 
 
+MAX_ACTIVE_JOBS_PER_USER = 3
+
+
 class JobRunner:
-    """Owns in-process generation tasks for the FastAPI lifespan."""
+    """Owns in-process generation tasks for the FastAPI lifespan.
 
-    def __init__(self) -> None:
+    It also holds per-user admission slots. ``start_generation`` counts a user's
+    ``queued``/``running`` rows, but owners can write those rows' status themselves, so the
+    database count alone can't bound provider work. A slot is held from just before
+    admission until the job's task ends, and no client write can release it (012).
+    """
+
+    def __init__(self, max_active_per_user: int = MAX_ACTIVE_JOBS_PER_USER) -> None:
         self._tasks: dict[UUID, asyncio.Task[None]] = {}
+        self._max_active_per_user = max_active_per_user
+        self._slots: dict[UUID, int] = {}
 
-    def submit(self, generation_id: UUID, coro: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
-        """Schedule ``coro`` as a tracked task and retain a strong reference until done."""
+    def reserve(self, user_id: UUID) -> bool:
+        """Take one of ``user_id``'s active-job slots, or return False if none is free."""
+        held = self._slots.get(user_id, 0)
+        if held >= self._max_active_per_user:
+            return False
+        self._slots[user_id] = held + 1
+        return True
+
+    def release(self, user_id: UUID) -> None:
+        """Return a slot taken by ``reserve`` that didn't become a task."""
+        held = self._slots.get(user_id, 0)
+        if held <= 1:
+            self._slots.pop(user_id, None)
+        else:
+            self._slots[user_id] = held - 1
+
+    def active_count(self, user_id: UUID) -> int:
+        """Return the number of slots ``user_id`` holds."""
+        return self._slots.get(user_id, 0)
+
+    def submit(
+        self,
+        generation_id: UUID,
+        coro: Coroutine[Any, Any, None],
+        *,
+        user_id: UUID | None = None,
+    ) -> asyncio.Task[None]:
+        """Schedule ``coro`` as a tracked task and retain a strong reference until done.
+
+        With ``user_id``, the task takes over a slot from ``reserve`` and frees it when it ends.
+        """
         task = asyncio.create_task(coro, name=f"generation-{generation_id}")
         self._tasks[generation_id] = task
-        task.add_done_callback(lambda done: self._on_done(generation_id, done))
+        task.add_done_callback(lambda done: self._on_done(generation_id, done, user_id))
         return task
 
-    def _on_done(self, generation_id: UUID, task: asyncio.Task[None]) -> None:
+    def _on_done(
+        self,
+        generation_id: UUID,
+        task: asyncio.Task[None],
+        user_id: UUID | None = None,
+    ) -> None:
         if self._tasks.get(generation_id) is task:
             self._tasks.pop(generation_id, None)
+        if user_id is not None:
+            self.release(user_id)
         if task.cancelled():
             return
         exc = task.exception()
