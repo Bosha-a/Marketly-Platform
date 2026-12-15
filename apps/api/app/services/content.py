@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import logging
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
@@ -12,14 +14,24 @@ from fastapi import Depends, Request
 from app.auth.deps import CurrentUser, get_current_user
 from app.config import Settings
 from app.db.user_db import UserDb, get_user_db
-from app.errors import not_found
+from app.domain.platforms import PLATFORMS
+from app.errors import VALIDATION_FAILED, ApiError, not_found
+from app.generation.runner import GeneratedImageStorage, UserGeneratedStorage
 from app.repositories.content import ContentRepo
-from app.schemas.brand_kits import LogoKind
-from app.schemas.content import BrandKitSnapshot, ContentItemOut
+from app.schemas.brand_kits import LogoKind, Platform
+from app.schemas.common import Page, PageParams, encode_cursor
+from app.schemas.content import (
+    BrandKitSnapshot,
+    ContentFilters,
+    ContentItemOut,
+    ContentListItem,
+    ContentPatch,
+)
 from app.storage import signing
 
 GENERATED_IMAGES_BUCKET: Literal["generated-images"] = "generated-images"
 CONTENT_SIGNED_URL_TTL_S = 600
+logger = logging.getLogger(__name__)
 
 
 def _parse_utc(value: Any) -> datetime:
@@ -49,11 +61,110 @@ def _snapshot_to_out(snapshot: Mapping[str, Any]) -> BrandKitSnapshot:
 
 
 class ContentService:
-    """Application service for reading saved content items."""
+    """Application service for reading, editing, and deleting saved content items."""
 
-    def __init__(self, repo: ContentRepo, settings: Settings) -> None:
+    def __init__(
+        self,
+        repo: ContentRepo,
+        settings: Settings,
+        storage: GeneratedImageStorage | None = None,
+    ) -> None:
         self._repo = repo
         self._settings = settings
+        self._storage = storage
+
+    async def drain_cleanup(self, limit: int = 20) -> None:
+        """Remove up to ``limit`` queued generated images and mark them removed.
+
+        Storage errors are logged with a SHA-256 digest of the path (never the raw path)
+        so pending entries remain queued for the owner's next list or delete request.
+        """
+        if self._storage is None:
+            return
+        try:
+            paths = await self._repo.pending_cleanup(limit=limit)
+        except Exception as exc:
+            logger.warning("content.image_cleanup_pending error=%s", type(exc).__name__)
+            return
+
+        for path in paths:
+            digest = hashlib.sha256(path.encode("utf-8")).hexdigest()[:16]
+            try:
+                await self._storage.remove([path])
+                await self._repo.mark_removed([path])
+            except Exception as exc:
+                logger.warning(
+                    "content.image_cleanup_pending path_sha256=%s error=%s",
+                    digest,
+                    type(exc).__name__,
+                )
+
+    async def list(
+        self,
+        filters: ContentFilters,
+        page: PageParams,
+    ) -> Page[ContentListItem]:
+        """List content items with cursor pagination, filters, and batched thumbnails."""
+        rows = await self._repo.list(filters, page.limit, after=page.decoded_cursor)
+        has_more = len(rows) > page.limit
+        visible = rows[: page.limit]
+
+        image_paths = [
+            str(row["image_path"])
+            for row in visible
+            if isinstance(row.get("image_path"), str)
+            and signing.is_valid_storage_path(str(row["image_path"]))
+        ]
+        signed_urls: dict[str, tuple[str, datetime]] = {}
+        if image_paths:
+            try:
+                signed_urls = await signing.signed_urls(
+                    self._settings,
+                    GENERATED_IMAGES_BUCKET,
+                    image_paths,
+                    expires_in=CONTENT_SIGNED_URL_TTL_S,
+                )
+            except Exception as exc:
+                # Thumbnails are optional: a Storage outage shows placeholders, not a broken
+                # library. The detail view still fails loudly, since its image is the point.
+                logger.warning("content.thumbnail_signing_failed error=%s", type(exc).__name__)
+
+        items: list[ContentListItem] = []
+        for row in visible:
+            image_path = row.get("image_path")
+            thumb_url = (
+                signed_urls[image_path][0]
+                if isinstance(image_path, str) and image_path in signed_urls
+                else None
+            )
+            # Every snapshot written by finish_generation has a name; "" only guards bad data.
+            kit_name = row.get("kit_name")
+            if not isinstance(kit_name, str):
+                kit_name = ""
+
+            items.append(
+                ContentListItem.model_validate(
+                    {
+                        "id": row["id"],
+                        "platform": row["platform"],
+                        "caption_preview": str(row["caption"])[:140],
+                        "thumbnail_url": thumb_url,
+                        "brand_kit_name": kit_name,
+                        "text_model": row["text_model"],
+                        "image_model": row.get("image_model"),
+                        "is_favorite": bool(row.get("is_favorite", False)),
+                        "created_at": _parse_utc(row["created_at"]),
+                    }
+                )
+            )
+
+        next_cursor: str | None = None
+        if has_more and visible:
+            last = visible[-1]
+            next_cursor = encode_cursor(_parse_utc(last["created_at"]), UUID(str(last["id"])))
+
+        await self.drain_cleanup()
+        return Page(items=items, next_cursor=next_cursor)
 
     async def get_detail(self, content_id: UUID) -> ContentItemOut:
         """Return full detail for one content item, or raise 404 ``content.not_found``."""
@@ -75,7 +186,7 @@ class ContentService:
             )
             if image_path in signed:
                 image_url = signed[image_path][0]
-                download_name = f"{row['platform']}-{created_at:%Y%m%d-%H%M}.png"
+                download_name = f"marketly-{row['platform']}-{created_at:%Y-%m-%d}.png"
                 download_url, _ = await signing.signed_url(
                     self._settings,
                     GENERATED_IMAGES_BUCKET,
@@ -109,6 +220,46 @@ class ContentService:
             }
         )
 
+    async def patch(self, content_id: UUID, payload: ContentPatch) -> ContentItemOut:
+        """Apply one edit/revert/favorite action and return updated ``ContentItemOut``."""
+        if payload.caption is not None:
+            existing = await self._repo.get(content_id)
+            if existing is None:
+                raise not_found("content")
+            platform = Platform(str(existing["platform"]))
+            limit = PLATFORMS[platform].caption_hard_limit
+            if len(payload.caption) > limit:
+                raise ApiError(
+                    status=422,
+                    code=VALIDATION_FAILED,
+                    message="Some fields are invalid.",
+                    details={
+                        "fields": {
+                            "caption": (
+                                f"Caption must be at most {limit} characters for {platform.value}."
+                            )
+                        }
+                    },
+                )
+            updated = await self._repo.update(content_id, {"caption": payload.caption})
+        elif payload.revert_caption:
+            updated = await self._repo.revert_caption(content_id)
+        else:
+            updated = await self._repo.update(
+                content_id, {"is_favorite": bool(payload.is_favorite)}
+            )
+
+        if updated is None:
+            raise not_found("content")
+        return await self.get_detail(content_id)
+
+    async def delete(self, content_id: UUID) -> None:
+        """Delete a content item (404 if missing) and drain queued image removals."""
+        deleted = await self._repo.delete(content_id)
+        if not deleted:
+            raise not_found("content")
+        await self.drain_cleanup()
+
 
 def get_content_service(
     request: Request,
@@ -117,4 +268,4 @@ def get_content_service(
 ) -> ContentService:
     """Resolve ``ContentService`` scoped to the authenticated caller."""
     settings: Settings = request.app.state.settings
-    return ContentService(ContentRepo(db, user.id), settings)
+    return ContentService(ContentRepo(db, user.id), settings, UserGeneratedStorage(db))

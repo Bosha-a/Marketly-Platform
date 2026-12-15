@@ -528,14 +528,25 @@ export interface components {
         /**
          * ContentPatch
          * @description Partial update payload for editing or favoriting a content item.
+         *
+         *     Exactly one action must be provided per request: a non-blank ``caption``
+         *     (bounded by the item's platform hard limit), ``revert_caption=true``, or an
+         *     explicit ``is_favorite`` boolean.
          */
         ContentPatch: {
-            /** Caption */
+            /**
+             * Caption
+             * @description Updated caption text (trimmed; 1 to platform character limit).
+             */
             caption?: string | null;
-            /** Is Favorite */
+            /**
+             * Is Favorite
+             * @description Explicit favorite flag value.
+             */
             is_favorite?: boolean | null;
             /**
              * Revert Caption
+             * @description When true, restores caption to original_caption.
              * @default false
              */
             revert_caption?: boolean;
@@ -1415,15 +1426,6 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Not implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
         };
     };
     get_content_item_api_v1_content__content_id__get: {
@@ -1538,15 +1540,6 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Not implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
         };
     };
     patch_content_item_api_v1_content__content_id__patch: {
@@ -1611,15 +1604,6 @@ export interface operations {
             };
             /** @description Internal server error */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Not implemented */
-            501: {
                 headers: {
                     [name: string]: unknown;
                 };

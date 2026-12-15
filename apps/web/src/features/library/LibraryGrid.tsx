@@ -1,0 +1,130 @@
+"use client";
+
+import React, { useEffect, useRef } from "react";
+import { LibraryCard } from "./LibraryCard";
+import type { ContentListItem } from "./useLibrary";
+
+export interface LibraryGridProps {
+  items: ContentListItem[];
+  isLoading: boolean;
+  isError: boolean;
+  errorMessage?: string;
+  hasNextPage: boolean;
+  isFetchingNextPage: boolean;
+  /** A later page failed; the posts already shown stay. */
+  loadMoreErrorMessage?: string | null;
+  /** True when any filter or search is applied, so "no results" isn't "no posts yet". */
+  hasActiveFilters?: boolean;
+  onClearFilters?: () => void;
+  onLoadMore: () => void;
+  onRetry: () => void;
+  onToggleFavorite?: (item: ContentListItem) => void;
+  onRequestDelete?: (item: ContentListItem) => void;
+  favoriteErrors?: Record<string, string>;
+}
+
+export function LibraryGrid({
+  items,
+  isLoading,
+  isError,
+  errorMessage,
+  hasNextPage,
+  isFetchingNextPage,
+  loadMoreErrorMessage,
+  hasActiveFilters = false,
+  onClearFilters,
+  onLoadMore,
+  onRetry,
+  onToggleFavorite,
+  onRequestDelete,
+  favoriteErrors,
+}: LibraryGridProps) {
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    // After a failed page, wait for the user to press "Load more" instead of retrying in a loop
+    // while the sentinel stays in view.
+    if (
+      !hasNextPage ||
+      isFetchingNextPage ||
+      loadMoreErrorMessage ||
+      typeof IntersectionObserver === "undefined"
+    ) {
+      return;
+    }
+    const target = sentinelRef.current;
+    if (!target) {
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        onLoadMore();
+      }
+    });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [hasNextPage, isFetchingNextPage, loadMoreErrorMessage, onLoadMore]);
+
+  if (isLoading) {
+    return <p role="status">Loading library…</p>;
+  }
+
+  if (isError) {
+    return (
+      <div role="alert">
+        <p>{errorMessage ?? "Could not load your content library."}</p>
+        <button type="button" onClick={onRetry}>
+          Retry
+        </button>
+      </div>
+    );
+  }
+
+  if (items.length === 0 && hasActiveFilters) {
+    return (
+      <section aria-label="No matching posts">
+        <p>No posts match these filters.</p>
+        {onClearFilters && (
+          <button type="button" onClick={onClearFilters}>
+            Clear filters
+          </button>
+        )}
+      </section>
+    );
+  }
+
+  if (items.length === 0) {
+    return (
+      <section aria-label="Empty library">
+        <p>You don&apos;t have any saved posts yet.</p>
+        <a href="/generate">Generate your first post</a>
+      </section>
+    );
+  }
+
+  return (
+    <section aria-label="Content library">
+      <div>
+        {items.map((item) => (
+          <LibraryCard
+            key={item.id}
+            item={item}
+            onToggleFavorite={onToggleFavorite}
+            onRequestDelete={onRequestDelete}
+            favoriteError={favoriteErrors?.[item.id] ?? null}
+          />
+        ))}
+      </div>
+
+      <div ref={sentinelRef} aria-hidden="true" />
+
+      {loadMoreErrorMessage && <p role="alert">{loadMoreErrorMessage}</p>}
+
+      {hasNextPage && (
+        <button type="button" onClick={onLoadMore} disabled={isFetchingNextPage}>
+          {isFetchingNextPage ? "Loading more…" : loadMoreErrorMessage ? "Try again" : "Load more"}
+        </button>
+      )}
+    </section>
+  );
+}

@@ -147,3 +147,32 @@ only files that passed the image sanitizer.
    queued files after each logo or kit request on that kit and sets `removed_at`. Entries that
    stay pending (`removed_at is null`) mean Storage removal failed; the next request on that kit
    retries them. Deleted kit ids are kept in `public.brand_kit_tombstones` and can't be reused.
+
+## Content Library rollback (feature 013)
+
+`20261212007000_content_library.sql` tightens `content_items` updates to `(caption, is_favorite)`,
+adds `content_items_caption_length`, adds `public.generated_image_cleanup`, and adds the two
+cleanup triggers on `content_items`. Forward-fix is preferred; if a manual rollback is required:
+
+1. List any pending image removals **before** dropping the cleanup table, then remove those
+   objects via the Storage API so no orphaned files remain under users' prefixes:
+
+   ```sql
+   select storage_path
+   from public.generated_image_cleanup
+   where removed_at is null;
+   ```
+
+2. Drop the triggers, functions, cleanup table, caption check, and restore the table-wide
+   `UPDATE` grant:
+
+   ```sql
+   drop trigger if exists content_items_retire_image on public.content_items;
+   drop trigger if exists content_items_refuse_retired_image on public.content_items;
+   drop function if exists private.retire_generated_image();
+   drop function if exists private.refuse_retired_generated_image();
+   drop function if exists private.lock_generated_image_path(text);
+   drop table if exists public.generated_image_cleanup;
+   alter table public.content_items drop constraint if exists content_items_caption_length;
+   grant update on public.content_items to authenticated;
+   ```

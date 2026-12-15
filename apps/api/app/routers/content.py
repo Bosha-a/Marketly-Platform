@@ -29,15 +29,15 @@ router = APIRouter(prefix="/api/v1/content", tags=["content"])
 @router.get(
     "",
     response_model=Page[ContentListItem],
-    responses=error_responses(400, 401, 422, 501),
+    responses=error_responses(400, 401, 422),
 )
-def list_content(
+async def list_content(
     params: Annotated[PageParams, Depends()],
     filters: Annotated[ContentFilters, Depends()],
+    service: Annotated[ContentService, Depends(get_content_service)],
 ) -> Page[ContentListItem]:
     """List saved content items with cursor pagination and filters."""
-    _ = (params, filters)
-    raise ApiError(501, NOT_IMPLEMENTED, "Not implemented yet.")
+    return await service.list(filters, params)
 
 
 @router.get(
@@ -56,24 +56,29 @@ async def get_content_item(
 @router.patch(
     "/{content_id}",
     response_model=ContentItemOut,
-    responses=error_responses(400, 401, 404, 422, 501),
+    responses=error_responses(400, 401, 404, 422),
 )
-def patch_content_item(content_id: UUID, payload: ContentPatch) -> ContentItemOut:
+async def patch_content_item(
+    content_id: UUID,
+    payload: ContentPatch,
+    service: Annotated[ContentService, Depends(get_content_service)],
+) -> ContentItemOut:
     """Edit caption, revert caption, or toggle favorite on a content item."""
-    _ = (content_id, payload)
-    raise ApiError(501, NOT_IMPLEMENTED, "Not implemented yet.")
+    return await service.patch(content_id, payload)
 
 
 @router.delete(
     "/{content_id}",
     status_code=204,
     response_class=Response,
-    responses=error_responses(401, 404, 501),
+    responses=error_responses(401, 404),
 )
-def delete_content_item(content_id: UUID) -> None:
+async def delete_content_item(
+    content_id: UUID,
+    service: Annotated[ContentService, Depends(get_content_service)],
+) -> None:
     """Delete a content item."""
-    _ = content_id
-    raise ApiError(501, NOT_IMPLEMENTED, "Not implemented yet.")
+    await service.delete(content_id)
 
 
 @router.post(
