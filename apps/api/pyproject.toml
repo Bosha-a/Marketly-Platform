@@ -43,4 +43,5 @@ markers = [
   "live: tests that call external live providers or services",
   "integration: tests that need the local Supabase stack",
   "security: tenant-isolation and secret-leakage tests; never quarantined",
+  "perf: latency and scale benchmarks skipped in default runs",
 ]

@@ -1,0 +1,323 @@
+"""Unit tests for ContentService list, preview truncation, and signing (T010)."""
+
+from __future__ import annotations
+
+import re
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+
+from app.config import Settings
+from app.schemas.brand_kits import Platform
+from app.schemas.common import PageParams
+from app.schemas.content import ContentFilters
+from app.services import content as content_module
+from app.services.content import ContentService
+
+pytestmark = pytest.mark.anyio
+
+
+def _settings() -> Settings:
+    return Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        environment="development",
+        supabase_url="http://127.0.0.1:54321",  # type: ignore[arg-type]
+        supabase_anon_key="anon-key",  # type: ignore[arg-type]
+        supabase_service_role_key="service-role-key",  # type: ignore[arg-type]
+        database_url="postgresql://postgres:postgres@127.0.0.1:54322/postgres",  # type: ignore[arg-type]
+        cors_origins=["http://localhost:3000"],
+    )
+
+
+class _StubRepo:
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        self.rows = rows
+        self.list_calls: list[tuple[ContentFilters, int, tuple[datetime, UUID] | None]] = []
+
+    async def list(
+        self,
+        filters: ContentFilters,
+        limit: int,
+        after: tuple[datetime, UUID] | None = None,
+    ) -> list[dict[str, Any]]:
+        self.list_calls.append((filters, limit, after))
+        return list(self.rows)
+
+
+def _row(
+    *,
+    caption: str = "Hello",
+    image_path: str | None = None,
+    created_at: str = "2026-12-15T10:00:00Z",
+) -> dict[str, Any]:
+    return {
+        "id": str(uuid4()),
+        "platform": "instagram",
+        "caption": caption,
+        "image_path": image_path,
+        "text_model": "fake-text-gemini",
+        "image_model": "fake-image-gemini" if image_path else None,
+        "is_favorite": False,
+        "created_at": created_at,
+        "kit_name": "Roastery",
+    }
+
+
+async def test_caption_preview_truncates_at_140_code_points_without_splitting_astral_chars(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    astral = "🔥" * 145
+    row = _row(caption=astral)
+    repo = _StubRepo([row])
+    signing_calls: list[list[str]] = []
+
+    async def fake_signed_urls(
+        _settings: Settings, _bucket: str, paths: list[str], *, expires_in: int
+    ) -> dict[str, tuple[str, int]]:
+        _ = expires_in
+        signing_calls.append(list(paths))
+        return {}
+
+    monkeypatch.setattr(content_module.signing, "signed_urls", fake_signed_urls)
+
+    service = ContentService(repo, _settings())  # type: ignore[arg-type]
+    page = await service.list(ContentFilters(), PageParams(limit=20))
+
+    assert len(page.items) == 1
+    preview = page.items[0].caption_preview
+    assert preview == "🔥" * 140
+    assert len(preview) == 140
+    preview.encode("utf-8")  # Valid UTF-8 with no surrogate halves.
+    assert signing_calls == []
+
+
+async def test_list_batches_signing_and_handles_unsignable_path_gracefully(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    uid = uuid4()
+    valid_1 = f"{uid}/{uuid4()}/{uuid4()}.png"
+    valid_2 = f"{uid}/{uuid4()}/{uuid4()}.png"
+    unsignable = f"{uid}/{uuid4()}/missing.png"
+
+    rows = [
+        _row(caption="First", image_path=valid_1, created_at="2026-12-15T10:03:00Z"),
+        _row(caption="Second", image_path=unsignable, created_at="2026-12-15T10:02:00Z"),
+        _row(caption="Third", image_path=None, created_at="2026-12-15T10:01:00Z"),
+        _row(
+            caption="Extra row for next_cursor",
+            image_path=valid_2,
+            created_at="2026-12-15T10:00:00Z",
+        ),
+    ]
+    repo = _StubRepo(rows)
+    signing_calls: list[list[str]] = []
+
+    async def fake_signed_urls(
+        _settings: Settings, bucket: str, paths: list[str], *, expires_in: int
+    ) -> dict[str, tuple[str, int]]:
+        assert bucket == "generated-images"
+        assert expires_in == 600
+        signing_calls.append(list(paths))
+        # Omit `unsignable` to simulate signing failure for that one path.
+        return {valid_1: ("https://signed.test/1.png", 600)}
+
+    monkeypatch.setattr(content_module.signing, "signed_urls", fake_signed_urls)
+
+    service = ContentService(repo, _settings())  # type: ignore[arg-type]
+    page = await service.list(ContentFilters(), PageParams(limit=3))
+
+    assert len(page.items) == 3
+    assert page.next_cursor is not None
+    # Only the visible page's valid image paths are signed in one batched call.
+    assert signing_calls == [[valid_1, unsignable]]
+    assert page.items[0].thumbnail_url == "https://signed.test/1.png"
+    assert page.items[1].thumbnail_url is None
+    assert page.items[2].thumbnail_url is None
+
+
+async def test_repo_filter_mapping_and_re_escape() -> None:
+    from app.repositories.content import ContentRepo
+    from tests.unit.test_content_repo import _FakeBuilder, _FakeUserDb
+
+    builder = _FakeBuilder(response_data=[])
+    db = _FakeUserDb(builder)
+    repo = ContentRepo(db, uuid4())  # type: ignore[arg-type]
+
+    kit_id = uuid4()
+    t_from = datetime(2026, 12, 1, 0, 0, 0, tzinfo=UTC)
+    t_to = datetime(2026, 12, 2, 0, 0, 0, tzinfo=UTC)
+    filters = ContentFilters(
+        platform=Platform.INSTAGRAM,
+        brand_kit_id=kit_id,
+        favorite=True,
+        created_from=t_from,
+        created_to=t_to,
+        q="50% * a_b",
+    )
+
+    await repo.list(filters, 20)
+
+    assert ("eq", ("platform", "instagram")) in builder.calls
+    assert ("eq", ("brand_kit_snapshot->>id", str(kit_id))) in builder.calls
+    assert ("eq", ("is_favorite", True)) in builder.calls
+    assert ("gte", ("created_at", "2026-12-01T00:00:00Z")) in builder.calls
+    assert ("lt", ("created_at", "2026-12-02T00:00:00Z")) in builder.calls
+    assert ("filter", ("caption", "imatch", re.escape("50% * a_b"))) in builder.calls
+
+
+def test_content_patch_exactly_one_action_and_trim() -> None:
+    from pydantic import ValidationError
+
+    from app.schemas.content import ContentPatch
+
+    assert ContentPatch.model_validate({"caption": "  Hello  "}).caption == "Hello"
+    assert ContentPatch.model_validate({"revert_caption": True}).revert_caption is True
+    assert ContentPatch.model_validate({"is_favorite": False}).is_favorite is False
+
+    for bad in (
+        {},
+        {"caption": "x", "revert_caption": True},
+        {"caption": "x", "is_favorite": True},
+        {"revert_caption": True, "is_favorite": True},
+        {"revert_caption": False},
+        {"caption": ""},
+        {"caption": "   "},
+    ):
+        with pytest.raises(ValidationError):
+            ContentPatch.model_validate(bad)
+
+
+async def test_patch_enforces_platform_caption_limit_and_revert(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.domain.platforms import PLATFORMS
+    from app.errors import ApiError
+    from app.schemas.content import ContentPatch
+
+    item_id = uuid4()
+    gen_id = uuid4()
+
+    class _PatchRepo:
+        def __init__(self, platform: str = "instagram") -> None:
+            self.platform = platform
+            self.row: dict[str, Any] = {
+                "id": str(item_id),
+                "generation_id": str(gen_id),
+                "source_content_id": None,
+                "platform": platform,
+                "caption": "Edited",
+                "original_caption": "Original caption",
+                "hashtags": ["#a"],
+                "image_path": f"{uuid4()}/{gen_id}/{item_id}.png",
+                "image_width": 1080,
+                "image_height": 1350,
+                "provider": "gemini",
+                "text_model": "fake-text-gemini",
+                "image_model": "fake-image-gemini",
+                "brand_kit_snapshot": {
+                    "id": str(uuid4()),
+                    "name": "Kit",
+                    "colors": [{"hex": "#112233", "role": "primary"}],
+                    "fonts": {
+                        "heading": {"family": "Inter", "fallback": "sans-serif"},
+                        "body": {"family": "Inter", "fallback": "sans-serif"},
+                    },
+                    "logo_kinds": [],
+                },
+                "is_favorite": False,
+                "created_at": "2026-12-15T23:30:00-05:00",
+                "updated_at": "2026-12-15T23:30:00-05:00",
+                "generations": {"logo_overlay": None},
+            }
+            self.updated_fields: list[dict[str, Any]] = []
+            self.reverted = False
+
+        async def get(self, content_id: UUID) -> dict[str, Any] | None:
+            assert content_id == item_id
+            return dict(self.row)
+
+        async def update(self, content_id: UUID, fields: dict[str, Any]) -> dict[str, Any] | None:
+            assert content_id == item_id
+            self.updated_fields.append(fields)
+            self.row.update(fields)
+            return dict(self.row)
+
+        async def revert_caption(self, content_id: UUID) -> dict[str, Any] | None:
+            assert content_id == item_id
+            self.reverted = True
+            self.row["caption"] = self.row["original_caption"]
+            return dict(self.row)
+
+    download_names: list[str | None] = []
+
+    async def fake_signed_urls(
+        _settings: Settings, _bucket: str, paths: list[str], *, expires_in: int
+    ) -> dict[str, tuple[str, int]]:
+        _ = expires_in
+        return {p: ("https://signed.test/img.png", 600) for p in paths}
+
+    async def fake_signed_url(
+        _settings: Settings,
+        _bucket: str,
+        _path: str,
+        *,
+        expires_in: int,
+        download: str | None = None,
+    ) -> tuple[str, int]:
+        _ = expires_in
+        download_names.append(download)
+        return (f"https://signed.test/dl.png?download={download}", 600)
+
+    monkeypatch.setattr(content_module.signing, "signed_urls", fake_signed_urls)
+    monkeypatch.setattr(content_module.signing, "signed_url", fake_signed_url)
+
+    repo = _PatchRepo("instagram")
+    service = ContentService(repo, _settings())  # type: ignore[arg-type]
+
+    # Over platform limit -> 422
+    limit = PLATFORMS[Platform.INSTAGRAM].caption_hard_limit
+    with pytest.raises(ApiError) as exc_info:
+        await service.patch(item_id, ContentPatch(caption="a" * (limit + 1)))
+    assert exc_info.value.status == 422
+    assert exc_info.value.code == "validation.failed"
+    assert "caption" in exc_info.value.details["fields"]
+
+    # Revert -> writes stored original_caption & formats UTC download name (2026-12-16)
+    out = await service.patch(item_id, ContentPatch(revert_caption=True))
+    assert repo.reverted is True
+    assert out.caption == "Original caption"
+    assert download_names[-1] == "marketly-instagram-2026-12-16.png"
+
+
+async def test_list_degrades_to_null_thumbnails_when_signing_call_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    uid = uuid4()
+    row = _row(caption="Has image", image_path=f"{uid}/{uuid4()}/{uuid4()}.png")
+    repo = _StubRepo([row])
+
+    async def failing_signed_urls(
+        _settings: Settings, _bucket: str, _paths: list[str], *, expires_in: int
+    ) -> dict[str, tuple[str, int]]:
+        _ = expires_in
+        raise RuntimeError("storage unavailable")
+
+    monkeypatch.setattr(content_module.signing, "signed_urls", failing_signed_urls)
+
+    service = ContentService(repo, _settings())  # type: ignore[arg-type]
+    page = await service.list(ContentFilters(), PageParams(limit=20))
+
+    assert [item.caption_preview for item in page.items] == ["Has image"]
+    assert page.items[0].thumbnail_url is None
+
+
+def test_content_patch_refuses_caption_over_largest_platform_limit() -> None:
+    from pydantic import ValidationError
+
+    from app.schemas.content import CAPTION_MAX_LENGTH, ContentPatch
+
+    assert ContentPatch(caption="x" * CAPTION_MAX_LENGTH).caption is not None
+    with pytest.raises(ValidationError):
+        ContentPatch(caption="x" * (CAPTION_MAX_LENGTH + 1))
