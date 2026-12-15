@@ -5,6 +5,7 @@ import React, { useState } from "react";
 import type { ApiError, components } from "@marketly/api-client";
 
 import { api } from "@/lib/api";
+import { formatForCopy } from "@/lib/content/formatForCopy";
 
 type ContentItemOut = components["schemas"]["ContentItemOut"];
 type GenerationOut = components["schemas"]["GenerationOut"];
@@ -59,10 +60,7 @@ export function ResultPanel({ generation, client }: ResultPanelProps) {
   const isPartial = generation.status === "partially_succeeded";
 
   async function handleCopy() {
-    const text =
-      content.hashtags.length > 0
-        ? `${content.caption}\n\n${content.hashtags.join(" ")}`
-        : content.caption;
+    const text = formatForCopy(content.caption, content.hashtags, content.platform);
     try {
       await navigator.clipboard.writeText(text);
       setCopyState("copied");
