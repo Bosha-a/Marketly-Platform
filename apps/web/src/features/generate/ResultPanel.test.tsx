@@ -63,6 +63,15 @@ function makeContent(overrides: Partial<ContentItemOut> = {}): ContentItemOut {
     versions: [],
     created_at: "2026-12-14T10:00:05Z",
     updated_at: "2026-12-14T10:00:05Z",
+    regeneration: {
+      brand_kit_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      brand_kit_name: "Roastery",
+      provider: "gemini",
+      text_model: "fake-text-gemini",
+      image_model: "fake-image-gemini",
+      logo_overlay: null,
+      image_retry_available: false,
+    },
     ...overrides,
   };
 }

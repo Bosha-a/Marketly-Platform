@@ -8,12 +8,69 @@ import type { components } from "@marketly/api-client";
 
 vi.mock("@/lib/api", () => ({
   api: {},
+  redirectToSignIn: vi.fn(),
+  refreshAccessToken: vi.fn().mockResolvedValue(null),
+  withSuppressAuthRedirect: <T,>(fn: () => Promise<T>) => fn(),
 }));
 
 import { ItemView } from "./ItemView";
 import type { ContentItemApiClient } from "./useContentItem";
+import type { RegenerateApiClient } from "./useRegenerate";
 
+type BrandKitOut = components["schemas"]["BrandKitOut"];
 type ContentItemOut = components["schemas"]["ContentItemOut"];
+type CredentialStatus = components["schemas"]["CredentialStatus"];
+type ModelsOut = components["schemas"]["ModelsOut"];
+
+const SAMPLE_KIT: BrandKitOut = {
+  id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+  name: "Roastery",
+  colors: [{ hex: "#112233", role: "primary", label: null }],
+  fonts: {
+    heading: { family: "Inter", fallback: "sans-serif" },
+    body: { family: "Inter", fallback: "sans-serif" },
+  },
+  logos: [],
+  created_at: "2026-12-15T10:00:00Z",
+  updated_at: "2026-12-15T10:00:00Z",
+};
+
+const SAMPLE_MODELS: ModelsOut = {
+  providers: {
+    gemini: {
+      text: [
+        {
+          id: "fake-text-gemini",
+          display_name: "Gemini Text",
+          provider: "gemini",
+          kind: "text",
+          aspect_ratios: [],
+        },
+      ],
+      image: [
+        {
+          id: "fake-image-gemini",
+          display_name: "Gemini Image",
+          provider: "gemini",
+          kind: "image",
+          aspect_ratios: ["4:5", "1:1"],
+        },
+      ],
+    },
+    openai: { text: [], image: [] },
+  },
+};
+
+const SAMPLE_CREDS: CredentialStatus[] = [
+  {
+    provider: "gemini",
+    configured: true,
+    status: "valid",
+    key_hint: "…1234",
+    last_verified_at: null,
+    last_error_code: null,
+  },
+];
 
 function makeDetail(overrides: Partial<ContentItemOut> = {}): ContentItemOut {
   return {
@@ -42,9 +99,24 @@ function makeDetail(overrides: Partial<ContentItemOut> = {}): ContentItemOut {
       logo_kinds: [],
     },
     is_favorite: false,
-    versions: [],
+    versions: [
+      {
+        id: "22222222-2222-2222-2222-222222222222",
+        created_at: "2026-12-15T10:00:00Z",
+        source_content_id: null,
+      },
+    ],
     created_at: "2026-12-15T10:00:00Z",
     updated_at: "2026-12-15T10:00:00Z",
+    regeneration: {
+      brand_kit_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      brand_kit_name: "Roastery",
+      provider: "gemini",
+      text_model: "fake-text-gemini",
+      image_model: "fake-image-gemini",
+      logo_overlay: null,
+      image_retry_available: false,
+    },
     ...overrides,
   };
 }
@@ -216,5 +288,260 @@ describe("ItemView", () => {
     );
     expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
     expect(getMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens Regenerate dialog and swaps to the new version on success", async () => {
+    const original = makeDetail();
+    const regenerated = makeDetail({
+      id: "33333333-3333-3333-3333-333333333333",
+      source_content_id: original.id,
+      caption: "Brand new regenerated caption",
+      versions: [
+        { id: original.id, created_at: original.created_at, source_content_id: null },
+        { id: "33333333-3333-3333-3333-333333333333", created_at: "2026-12-15T10:05:00Z", source_content_id: original.id },
+      ],
+    });
+    const getMock = vi.fn().mockImplementation(async (_path, init) => {
+      const requestedId = init?.params?.path?.content_id;
+      return { data: requestedId === regenerated.id ? regenerated : original };
+    });
+    const client: ContentItemApiClient = {
+      GET: getMock as unknown as ContentItemApiClient["GET"],
+      PATCH: vi.fn() as unknown as ContentItemApiClient["PATCH"],
+      DELETE: vi.fn() as unknown as ContentItemApiClient["DELETE"],
+    };
+    const regenClient: RegenerateApiClient = {
+      POST: vi.fn().mockResolvedValueOnce({
+        data: {
+          id: "gen-r1",
+          status: "queued",
+          stage: null,
+          platform: "instagram",
+          provider: "gemini",
+          text_model: "fake-text-gemini",
+          image_model: "fake-image-gemini",
+          error: null,
+          content_id: null,
+          created_at: "2026-12-15T10:05:00Z",
+          started_at: null,
+          finished_at: null,
+        },
+      }) as unknown as RegenerateApiClient["POST"],
+      GET: vi.fn().mockResolvedValueOnce({
+        data: {
+          id: "gen-r1",
+          status: "succeeded",
+          stage: null,
+          platform: "instagram",
+          provider: "gemini",
+          text_model: "fake-text-gemini",
+          image_model: "fake-image-gemini",
+          error: null,
+          content_id: regenerated.id,
+          created_at: "2026-12-15T10:05:00Z",
+          started_at: "2026-12-15T10:05:01Z",
+          finished_at: "2026-12-15T10:05:02Z",
+        },
+      }) as unknown as RegenerateApiClient["GET"],
+    };
+
+    renderWithQuery(
+      <ItemView
+        contentId={original.id}
+        client={client}
+        regenerateClient={regenClient}
+        brandKits={[SAMPLE_KIT]}
+        models={SAMPLE_MODELS}
+        credentials={SAMPLE_CREDS}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /^regenerate$/i }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /confirm regenerate/i }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/caption/i)).toHaveValue("Brand new regenerated caption");
+    });
+    expect(screen.getByRole("navigation", { name: /version history/i })).toBeInTheDocument();
+  });
+
+  it("shows Retry image only when available, locks selection when valid, and posts scope=image", async () => {
+    const partial = makeDetail({
+      image_url: null,
+      download_url: null,
+      image_width: null,
+      image_height: null,
+      regeneration: {
+        brand_kit_id: SAMPLE_KIT.id,
+        brand_kit_name: SAMPLE_KIT.name,
+        provider: "gemini",
+        text_model: "fake-text-gemini",
+        image_model: "fake-image-gemini",
+        logo_overlay: null,
+        image_retry_available: true,
+      },
+    });
+    const postMock = vi.fn().mockResolvedValueOnce({
+      data: {
+        id: "gen-retry",
+        status: "queued",
+        stage: null,
+        platform: "instagram",
+        provider: "gemini",
+        text_model: "fake-text-gemini",
+        image_model: "fake-image-gemini",
+        error: null,
+        content_id: null,
+        created_at: "2026-12-15T10:06:00Z",
+        started_at: null,
+        finished_at: null,
+      },
+    });
+    const client: ContentItemApiClient = {
+      GET: vi.fn().mockResolvedValueOnce({ data: partial }) as unknown as ContentItemApiClient["GET"],
+      PATCH: vi.fn() as unknown as ContentItemApiClient["PATCH"],
+      DELETE: vi.fn() as unknown as ContentItemApiClient["DELETE"],
+    };
+    const regenClient: RegenerateApiClient = {
+      POST: postMock as unknown as RegenerateApiClient["POST"],
+      GET: vi.fn().mockResolvedValueOnce({
+        data: {
+          id: "gen-retry",
+          status: "running",
+          stage: "image",
+          platform: "instagram",
+          provider: "gemini",
+          text_model: "fake-text-gemini",
+          image_model: "fake-image-gemini",
+          error: null,
+          content_id: null,
+          created_at: "2026-12-15T10:06:00Z",
+          started_at: "2026-12-15T10:06:01Z",
+          finished_at: null,
+        },
+      }) as unknown as RegenerateApiClient["GET"],
+    };
+
+    renderWithQuery(
+      <ItemView
+        contentId={partial.id}
+        client={client}
+        regenerateClient={regenClient}
+        brandKits={[SAMPLE_KIT]}
+        models={SAMPLE_MODELS}
+        credentials={SAMPLE_CREDS}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /retry image/i }));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent(/roastery/i);
+    expect(dialog).toHaveTextContent(/fake-image-gemini/i);
+    expect(screen.queryByRole("radio", { name: /^caption$/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /confirm retry image/i }));
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledWith("/api/v1/content/{content_id}/regenerate", {
+        params: { path: { content_id: partial.id } },
+        body: {
+          scope: "image",
+          brand_kit_id: SAMPLE_KIT.id,
+          provider: "gemini",
+          text_model: "fake-text-gemini",
+          image_model: "fake-image-gemini",
+          logo_overlay: null,
+        },
+        headers: expect.objectContaining({ "Idempotency-Key": expect.any(String) }),
+      });
+    });
+  });
+
+  it("opens full RegenerateDialog with scope Image when kit is gone or model is disabled", async () => {
+    const partial = makeDetail({
+      image_url: null,
+      download_url: null,
+      image_width: null,
+      image_height: null,
+      regeneration: {
+        brand_kit_id: null,
+        brand_kit_name: "Deleted Kit",
+        provider: "gemini",
+        text_model: "fake-text-gemini",
+        image_model: "disabled-image-model",
+        logo_overlay: null,
+        image_retry_available: true,
+      },
+    });
+    const client: ContentItemApiClient = {
+      GET: vi.fn().mockResolvedValueOnce({ data: partial }) as unknown as ContentItemApiClient["GET"],
+      PATCH: vi.fn() as unknown as ContentItemApiClient["PATCH"],
+      DELETE: vi.fn() as unknown as ContentItemApiClient["DELETE"],
+    };
+
+    renderWithQuery(
+      <ItemView
+        contentId={partial.id}
+        client={client}
+        brandKits={[SAMPLE_KIT]}
+        models={SAMPLE_MODELS}
+        credentials={SAMPLE_CREDS}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /retry image/i }));
+    expect(screen.getByRole("radio", { name: /^image$/i })).toBeChecked();
+    expect(screen.getByText(/original brand kit was deleted/i)).toBeInTheDocument();
+  });
+
+  it("opens the full dialog for Retry image when the original text model is disabled", async () => {
+    const partial = makeDetail({
+      image_url: null,
+      download_url: null,
+      image_width: null,
+      image_height: null,
+      regeneration: {
+        brand_kit_id: SAMPLE_KIT.id,
+        brand_kit_name: SAMPLE_KIT.name,
+        provider: "gemini",
+        text_model: "disabled-text-model",
+        image_model: "fake-image-gemini",
+        logo_overlay: null,
+        image_retry_available: true,
+      },
+    });
+    const client: ContentItemApiClient = {
+      GET: vi.fn().mockResolvedValueOnce({ data: partial }) as unknown as ContentItemApiClient["GET"],
+      PATCH: vi.fn() as unknown as ContentItemApiClient["PATCH"],
+      DELETE: vi.fn() as unknown as ContentItemApiClient["DELETE"],
+    };
+
+    renderWithQuery(
+      <ItemView
+        contentId={partial.id}
+        client={client}
+        brandKits={[SAMPLE_KIT]}
+        models={SAMPLE_MODELS}
+        credentials={SAMPLE_CREDS}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /retry image/i }));
+    expect(screen.getByRole("radio", { name: /^image$/i })).toBeChecked();
+    expect(
+      screen.queryByRole("button", { name: /confirm retry image/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("hides Retry image when image_retry_available is false", async () => {
+    const detail = makeDetail();
+    const client: ContentItemApiClient = {
+      GET: vi.fn().mockResolvedValueOnce({ data: detail }) as unknown as ContentItemApiClient["GET"],
+      PATCH: vi.fn() as unknown as ContentItemApiClient["PATCH"],
+      DELETE: vi.fn() as unknown as ContentItemApiClient["DELETE"],
+    };
+    renderWithQuery(<ItemView contentId={detail.id} client={client} />);
+    await screen.findByRole("button", { name: /^regenerate$/i });
+    expect(screen.queryByRole("button", { name: /retry image/i })).not.toBeInTheDocument();
   });
 });
