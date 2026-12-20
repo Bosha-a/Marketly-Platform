@@ -484,6 +484,7 @@ export interface components {
             original_caption: string;
             platform: components["schemas"]["Platform"];
             provider: components["schemas"]["Provider"];
+            regeneration: components["schemas"]["RegenerationDefaults"];
             /** Source Content Id */
             source_content_id: string | null;
             /** Text Model */
@@ -566,6 +567,8 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Source Content Id */
+            source_content_id: string | null;
         };
         /**
          * CredentialPut
@@ -876,6 +879,24 @@ export interface components {
              * @enum {string}
              */
             scope: "caption" | "image" | "both";
+            /** Text Model */
+            text_model: string;
+        };
+        /**
+         * RegenerationDefaults
+         * @description Pre-filled regeneration choices derived from an item's source generation.
+         */
+        RegenerationDefaults: {
+            /** Brand Kit Id */
+            brand_kit_id: string | null;
+            /** Brand Kit Name */
+            brand_kit_name: string;
+            /** Image Model */
+            image_model: string | null;
+            /** Image Retry Available */
+            image_retry_available: boolean;
+            logo_overlay: components["schemas"]["LogoOverlay"] | null;
+            provider: components["schemas"]["Provider"];
             /** Text Model */
             text_model: string;
         };
@@ -1696,15 +1717,6 @@ export interface operations {
             };
             /** @description Internal server error */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Not implemented */
-            501: {
                 headers: {
                     [name: string]: unknown;
                 };

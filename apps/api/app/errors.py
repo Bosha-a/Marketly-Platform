@@ -59,6 +59,7 @@ ASSET_NOT_FOUND: Final = "asset.not_found"
 GENERATION_NOT_CANCELABLE: Final = "generation.not_cancelable"
 GENERATION_TERMINAL: Final = "generation.terminal"
 GENERATION_INTERRUPTED: Final = "generation.interrupted"
+CONTENT_SOURCE_DELETED: Final = "content.source_deleted"
 INTERNAL_ERROR = "internal.error"
 NOT_IMPLEMENTED = "not_implemented"
 
@@ -101,6 +102,7 @@ ERROR_CODE_CATALOG: tuple[str, ...] = (
     GENERATION_NOT_CANCELABLE,
     GENERATION_TERMINAL,
     GENERATION_INTERRUPTED,
+    CONTENT_SOURCE_DELETED,
     INTERNAL_ERROR,
     NOT_IMPLEMENTED,
 )
@@ -128,6 +130,9 @@ PROVIDER_VERIFY_UNREACHABLE_RECHECK_MESSAGE = (
 )
 GENERATION_NOT_CANCELABLE_MESSAGE = "This generation has already finished."
 GENERATION_INTERRUPTED_MESSAGE = "This generation was interrupted. Please try again."
+CONTENT_SOURCE_DELETED_MESSAGE = (
+    "The original post was deleted while this version was being made."
+)
 IDEMPOTENCY_KEY_REUSED_MESSAGE = "This request key was already used for a different request."
 RATE_LIMITED_CONCURRENT_MESSAGE = (
     "You already have 3 generations running. Try again when one finishes."

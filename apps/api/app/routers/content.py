@@ -1,4 +1,4 @@
-"""Content library and regeneration endpoints (stub).
+"""Content library and regeneration endpoints.
 
 Ownership: Owning features must raise ``not_found("content")`` for resources belonging to
 other users, and must never raise ``ApiError(403, ...)``.
@@ -11,7 +11,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Response
 
-from app.errors import NOT_IMPLEMENTED, ApiError
+from app.generation.service import GenerationService, get_generation_service
 from app.schemas.common import Page, PageParams, error_responses, idempotency_key
 from app.schemas.content import (
     ContentFilters,
@@ -85,13 +85,18 @@ async def delete_content_item(
     "/{content_id}/regenerate",
     status_code=202,
     response_model=GenerationOut,
-    responses=error_responses(400, 401, 404, 409, 422, 429, 501),
+    responses=error_responses(400, 401, 404, 409, 422, 429),
 )
-def regenerate_content(
+async def regenerate_content(
     content_id: UUID,
     payload: RegenerateRequest,
+    response: Response,
+    service: Annotated[GenerationService, Depends(get_generation_service)],
     idem_key: Annotated[str | None, Depends(idempotency_key)] = None,
 ) -> GenerationOut:
     """Regenerate caption, image, or both from an existing content item."""
-    _ = (content_id, payload, idem_key)
-    raise ApiError(501, NOT_IMPLEMENTED, "Not implemented yet.")
+    created, replayed = await service.regenerate(content_id, payload, idem_key)
+    response.headers["Location"] = f"/api/v1/generations/{created.id}"
+    if replayed:
+        response.headers["Idempotent-Replayed"] = "true"
+    return created

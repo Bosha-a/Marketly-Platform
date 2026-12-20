@@ -11,6 +11,7 @@ from typing import Any, Protocol
 from uuid import UUID, uuid4
 
 import anyio.to_thread
+from postgrest.exceptions import APIError as PostgrestAPIError
 from pydantic import SecretStr
 from storage3.exceptions import StorageApiError
 
@@ -19,6 +20,8 @@ from app.domain.platforms import PLATFORMS
 from app.errors import (
     BRAND_KIT_LOGO_MISSING,
     BRAND_KIT_LOGO_MISSING_MESSAGE,
+    CONTENT_SOURCE_DELETED,
+    CONTENT_SOURCE_DELETED_MESSAGE,
     INTERNAL_ERROR,
     INTERNAL_ERROR_MESSAGE,
     PROVIDER_BAD_RESPONSE,
@@ -109,6 +112,24 @@ def _logo_missing_error(kind: str) -> dict[str, Any]:
         "message": BRAND_KIT_LOGO_MISSING_MESSAGE,
         "details": {"logo": kind},
     }
+
+
+def _source_deleted_error() -> dict[str, Any]:
+    return {
+        "code": CONTENT_SOURCE_DELETED,
+        "message": CONTENT_SOURCE_DELETED_MESSAGE,
+        "details": {},
+    }
+
+
+def _is_source_deleted_db_error(exc: PostgrestAPIError) -> bool:
+    code = exc.code or ""
+    if code == "23503":
+        return True
+    if code == "P0001":
+        msg = (exc.message or "").lower()
+        return not msg.startswith("generation.")
+    return False
 
 
 MAX_ACTIVE_JOBS_PER_USER = 3
@@ -347,45 +368,71 @@ async def _run_generation_steps(
     spec = PLATFORMS[platform]
     kit_snapshot = dict(gen["brand_kit_snapshot"])
     prompt_version = str(gen.get("prompt_version") or PROMPT_VERSION)
+    regenerate_scope: str | None = gen.get("regenerate_scope")
+    source_content_id_raw: str | None = (
+        str(gen["source_content_id"]) if gen.get("source_content_id") is not None else None
+    )
+    run_caption = regenerate_scope != "image"
+    run_image = gen["output"] == "caption_and_image" and regenerate_scope != "caption"
 
     if await repo.is_canceled(gen_id):
         return
-    if not await repo.mark_running(gen_id, "caption"):
-        return
 
-    system_prompt, user_prompt = build_caption_prompt(gen, kit_snapshot, version=prompt_version)
-    cap_req = CaptionRequest(
-        model_id=str(gen["text_model"]),
-        system_prompt=system_prompt,
-        user_prompt=user_prompt,
-        max_output_chars=max_output_chars_for_platform(spec),
-    )
+    source: dict[str, Any] | None = None
+    if regenerate_scope is not None:
+        if source_content_id_raw is None:
+            await repo.finish(gen_id, "failed", _source_deleted_error(), None)
+            return
+        source = await repo.source_for(UUID(source_content_id_raw))
+        if source is None:
+            await repo.finish(gen_id, "failed", _source_deleted_error(), None)
+            return
 
-    async def _caption_call(remaining_s: float) -> Any:
-        raw_result = await adapter.generate_caption(api_key, cap_req, timeout_s=remaining_s)
-        return parse_caption(raw_result.text)
+    if run_caption:
+        if not await repo.mark_running(gen_id, "caption"):
+            return
 
-    caption_started_at = datetime.now(UTC)
-    try:
-        parsed_caption = await call_with_retry(_caption_call, deadline_s=60.0)
-    except ProviderError as err:
+        system_prompt, user_prompt = build_caption_prompt(gen, kit_snapshot, version=prompt_version)
+        cap_req = CaptionRequest(
+            model_id=str(gen["text_model"]),
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            max_output_chars=max_output_chars_for_platform(spec),
+        )
+
+        async def _caption_call(remaining_s: float) -> Any:
+            raw_result = await adapter.generate_caption(api_key, cap_req, timeout_s=remaining_s)
+            return parse_caption(raw_result.text)
+
+        caption_started_at = datetime.now(UTC)
+        try:
+            parsed_caption = await call_with_retry(_caption_call, deadline_s=60.0)
+        except ProviderError as err:
+            if await repo.is_canceled(gen_id):
+                return
+            if err.code == PROVIDER_INVALID_CREDENTIALS:
+                await credentials.mark_invalid(user_id, provider, key_revision, caption_started_at)
+            await repo.finish(gen_id, "failed", error_body(err), None)
+            return
+
         if await repo.is_canceled(gen_id):
             return
-        if err.code == PROVIDER_INVALID_CREDENTIALS:
-            await credentials.mark_invalid(user_id, provider, key_revision, caption_started_at)
-        await repo.finish(gen_id, "failed", error_body(err), None)
-        return
 
-    if await repo.is_canceled(gen_id):
-        return
-
-    fitted_caption = fit_caption(parsed_caption, spec, bool(gen["include_hashtags"]))
+        fitted_caption = fit_caption(parsed_caption, spec, bool(gen["include_hashtags"]))
+        caption_text = fitted_caption.caption
+        original_caption_text = fitted_caption.caption
+        hashtags = fitted_caption.hashtags
+    else:
+        assert source is not None
+        caption_text = str(source["caption"])
+        original_caption_text = str(source["original_caption"])
+        hashtags = list(source.get("hashtags") or [])
 
     generated_img: GeneratedImage | None = None
     image_error: dict[str, Any] | None = None
     overlay: dict[str, Any] | None = gen.get("logo_overlay")
     logo_input: LogoInput | None = None
-    if gen["output"] == "caption_and_image":
+    if run_image:
         if not await repo.mark_running(gen_id, "image"):
             return
         if overlay:
@@ -396,7 +443,7 @@ async def _run_generation_steps(
                 # Skip the provider call: the user isn't charged for an image we can't finish.
                 image_error = _logo_missing_error(str(overlay["logo"]))
 
-    if gen["output"] == "caption_and_image" and image_error is None:
+    if run_image and image_error is None:
         size_req = request_size_for(
             platform,
             aspect_ratios=(
@@ -439,6 +486,12 @@ async def _run_generation_steps(
                 return
             image_error = _logo_missing_error(str(overlay["logo"]) if overlay else "")
 
+    if regenerate_scope == "image" and image_error is not None:
+        if await repo.is_canceled(gen_id):
+            return
+        await repo.finish(gen_id, "failed", image_error, None)
+        return
+
     if await repo.is_canceled(gen_id):
         return
     if not await repo.mark_running(gen_id, "saving"):
@@ -448,16 +501,23 @@ async def _run_generation_steps(
     image_path: str | None = None
     image_width: int | None = None
     image_height: int | None = None
+    uploaded_image_path: str | None = None
     finish_attempted = False
     finished = False
     try:
-        if generated_img is not None:
-            image_path = f"{user_id}/{gen_id}/{content_id}.png"
+        if regenerate_scope == "caption":
+            assert source is not None
+            image_path = source.get("image_path")
+            image_width = source.get("image_width")
+            image_height = source.get("image_height")
+        elif generated_img is not None:
+            uploaded_image_path = f"{user_id}/{gen_id}/{content_id}.png"
+            image_path = uploaded_image_path
             image_width = generated_img.width
             image_height = generated_img.height
-            await storage.upload(image_path, generated_img.png, "image/png")
+            await storage.upload(uploaded_image_path, generated_img.png, "image/png")
             if await repo.is_canceled(gen_id):
-                await _safe_remove(storage, [image_path])
+                await _safe_remove(storage, [uploaded_image_path])
                 return
 
         final_status: TerminalStatus = (
@@ -465,27 +525,36 @@ async def _run_generation_steps(
         )
         content_payload: dict[str, Any] = {
             "id": str(content_id),
-            "source_content_id": None,
-            "caption": fitted_caption.caption,
-            "original_caption": fitted_caption.caption,
-            "hashtags": fitted_caption.hashtags,
+            "source_content_id": source_content_id_raw if regenerate_scope is not None else None,
+            "caption": caption_text,
+            "original_caption": original_caption_text,
+            "hashtags": hashtags,
             "image_path": image_path,
             "image_width": image_width,
             "image_height": image_height,
             "is_favorite": False,
         }
         finish_attempted = True
-        finished = await repo.finish(gen_id, final_status, image_error, content_payload)
-        if not finished and image_path is not None:
+        try:
+            finished = await repo.finish(gen_id, final_status, image_error, content_payload)
+        except PostgrestAPIError as exc:
+            if regenerate_scope is not None and _is_source_deleted_db_error(exc):
+                if uploaded_image_path is not None:
+                    await _safe_remove(storage, [uploaded_image_path])
+                await repo.finish(gen_id, "failed", _source_deleted_error(), None)
+                finished = True
+                return
+            raise
+        if not finished and uploaded_image_path is not None:
             # finish returned False: Postgres definitively refused, nothing references the image.
-            await _safe_remove(storage, [image_path])
+            await _safe_remove(storage, [uploaded_image_path])
     except BaseException:
-        if not finished and image_path is not None:
+        if not finished and uploaded_image_path is not None:
             if finish_attempted:
                 # The finish outcome is unknown (lost reply or cancellation): it may have committed.
-                await _remove_unless_committed(repo, storage, content_id, image_path)
+                await _remove_unless_committed(repo, storage, content_id, uploaded_image_path)
             else:
-                await _safe_remove(storage, [image_path])
+                await _safe_remove(storage, [uploaded_image_path])
         raise
 
 

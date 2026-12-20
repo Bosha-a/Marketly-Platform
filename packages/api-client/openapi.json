@@ -309,6 +309,9 @@
           "provider": {
             "$ref": "#/components/schemas/Provider"
           },
+          "regeneration": {
+            "$ref": "#/components/schemas/RegenerationDefaults"
+          },
           "source_content_id": {
             "anyOf": [
               {
@@ -357,7 +360,8 @@
           "is_favorite",
           "versions",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "regeneration"
         ],
         "title": "ContentItemOut",
         "type": "object"
@@ -481,11 +485,24 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "source_content_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Content Id"
           }
         },
         "required": [
           "id",
-          "created_at"
+          "created_at",
+          "source_content_id"
         ],
         "title": "ContentVersion",
         "type": "object"
@@ -1248,6 +1265,70 @@
           "text_model"
         ],
         "title": "RegenerateRequest",
+        "type": "object"
+      },
+      "RegenerationDefaults": {
+        "description": "Pre-filled regeneration choices derived from an item's source generation.",
+        "properties": {
+          "brand_kit_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand Kit Id"
+          },
+          "brand_kit_name": {
+            "title": "Brand Kit Name",
+            "type": "string"
+          },
+          "image_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Model"
+          },
+          "image_retry_available": {
+            "title": "Image Retry Available",
+            "type": "boolean"
+          },
+          "logo_overlay": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LogoOverlay"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provider": {
+            "$ref": "#/components/schemas/Provider"
+          },
+          "text_model": {
+            "title": "Text Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "brand_kit_id",
+          "brand_kit_name",
+          "provider",
+          "text_model",
+          "image_model",
+          "logo_overlay",
+          "image_retry_available"
+        ],
+        "title": "RegenerationDefaults",
         "type": "object"
       }
     },
@@ -2492,16 +2573,6 @@
               }
             },
             "description": "Internal server error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "Not implemented"
           }
         },
         "security": [

@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 from collections.abc import Callable, Mapping
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
@@ -219,3 +220,130 @@ async def seed_content_items(
     finally:
         await db.aclose()
     return seeded
+
+
+async def seed_regeneration_chain(
+    user: TestUser,
+    length: int,
+    *,
+    partial: bool = False,
+    kit: Mapping[str, Any] | None = None,
+    settings: Settings | None = None,
+    supabase_admin: httpx.AsyncClient | None = None,
+) -> list[dict[str, Any]]:
+    """Build ``length`` linked versions through ``start_generation`` and ``finish_generation``."""
+    assert length >= 1
+    if settings is None:
+        from tests.integration.conftest import _load_integration_settings
+
+        settings = _load_integration_settings()
+
+    default_kit: dict[str, Any] = {
+        "id": str(uuid4()),
+        "name": "Chain Kit",
+        "colors": [{"hex": "#112233", "role": "primary"}],
+        "fonts": {
+            "heading": {"family": "Inter", "fallback": "sans-serif"},
+            "body": {"family": "Inter", "fallback": "sans-serif"},
+        },
+        "logo_kinds": [],
+    }
+    snapshot = dict(kit) if kit is not None else default_kit
+    brand_kit_id = str(snapshot["id"]) if kit is not None and kit.get("_persisted") else None
+    snapshot.pop("_persisted", None)
+
+    base_time = datetime.now(UTC) - timedelta(minutes=2)
+    db = user_db_for(user.id, SecretStr(user.token), settings)
+    chain: list[dict[str, Any]] = []
+    try:
+        bucket = db.storage.from_("generated-images")
+        prev_id: str | None = None
+        for idx in range(length):
+            gen_id = uuid4()
+            content_id = uuid4()
+            is_partial = partial and idx == length - 1
+            image_path: str | None = None
+            image_width: int | None = None
+            image_height: int | None = None
+            if not is_partial:
+                image_path = f"{user.id}/{gen_id}/{content_id}.png"
+                image_width = 1080
+                image_height = 1350
+                await bucket.upload(
+                    image_path,
+                    PNG_1X1,
+                    {"content-type": "image/png", "x-upsert": "false"},
+                )
+
+            p_row: dict[str, Any] = {
+                "id": str(gen_id),
+                "brand_kit_id": brand_kit_id,
+                "brand_kit_snapshot": snapshot,
+                "platform": "instagram",
+                "provider": "gemini",
+                "text_model": "fake-text-gemini",
+                "image_model": "fake-image-gemini",
+                "brief": "Seeded regeneration chain brief for testing.",
+                "goal": "awareness",
+                "call_to_action": "Try it today",
+                "include_hashtags": True,
+                "output": "caption_and_image",
+                "logo_overlay": None,
+                "prompt_version": "v1",
+                "source_content_id": prev_id,
+                "regenerate_scope": "both" if prev_id is not None else None,
+            }
+            start_res = await db.rpc(
+                "start_generation",
+                {
+                    "p_row": p_row,
+                    "p_idempotency_key": None,
+                    "p_request_hash": uuid4().hex + uuid4().hex,
+                    "p_slot_available": True,
+                },
+            ).execute()
+            assert start_res.data["outcome"] == "created"
+
+            caption_text = f"Chain version {idx + 1} caption"
+            fin_status = "partially_succeeded" if is_partial else "succeeded"
+            fin_error = (
+                {
+                    "code": "provider.timeout",
+                    "message": "The provider timed out.",
+                    "details": {},
+                }
+                if is_partial
+                else None
+            )
+            fin = await db.rpc(
+                "finish_generation",
+                {
+                    "p_generation_id": str(gen_id),
+                    "p_status": fin_status,
+                    "p_error": fin_error,
+                    "p_content": {
+                        "id": str(content_id),
+                        "source_content_id": prev_id,
+                        "caption": caption_text,
+                        "original_caption": caption_text,
+                        "hashtags": ["#marketly"],
+                        "image_path": image_path,
+                        "image_width": image_width,
+                        "image_height": image_height,
+                        "is_favorite": False,
+                    },
+                },
+            ).execute()
+            assert fin.data is True
+
+            row = await admin_patch_content_item(
+                settings,
+                content_id,
+                {"created_at": (base_time + timedelta(seconds=idx)).isoformat()},
+                supabase_admin=supabase_admin,
+            )
+            chain.append(row)
+            prev_id = str(content_id)
+    finally:
+        await db.aclose()
+    return chain

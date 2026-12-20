@@ -34,6 +34,19 @@ class ContentVersion(BaseModel):
 
     id: UUID
     created_at: UtcDateTime
+    source_content_id: UUID | None
+
+
+class RegenerationDefaults(BaseModel):
+    """Pre-filled regeneration choices derived from an item's source generation."""
+
+    brand_kit_id: UUID | None
+    brand_kit_name: str
+    provider: Provider
+    text_model: str
+    image_model: str | None
+    logo_overlay: LogoOverlay | None
+    image_retry_available: bool
 
 
 class BrandKitSnapshot(BaseModel):
@@ -71,6 +84,7 @@ class ContentItemOut(BaseModel):
     # The overlay used when the image was made, read from the generation; null when none was
     # used. Regeneration (014) shows it again so it can be reused (feature 011, FR-006).
     logo_overlay: LogoOverlay | None = None
+    regeneration: RegenerationDefaults
 
 
 CAPTION_MAX_LENGTH = 63206
@@ -127,6 +141,17 @@ class RegenerateRequest(BaseModel):
     text_model: str
     image_model: str | None = None
     logo_overlay: LogoOverlay | None = None
+
+    @model_validator(mode="after")
+    def _validate_scope_fields(self) -> RegenerateRequest:
+        if self.scope == "caption":
+            if self.image_model is not None:
+                raise ValueError("image_model must be null when scope is caption.")
+            if self.logo_overlay is not None:
+                raise ValueError("logo_overlay must be null when scope is caption.")
+        elif self.image_model is None or not self.image_model.strip():
+            raise ValueError(f"image_model is required when scope is {self.scope}.")
+        return self
 
 
 class ContentFilters:

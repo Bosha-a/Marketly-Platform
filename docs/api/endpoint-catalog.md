@@ -32,7 +32,7 @@ names are fixed by implementation plan Task 8; field-level rules belong to the o
 | 20 | GET | `/content/{content_id}` | — | 200 `ContentItemOut` | 401, 404 | 013 |
 | 21 | PATCH | `/content/{content_id}` | `ContentPatch` | 200 `ContentItemOut` | 401, 404, 422 | 013 |
 | 22 | DELETE | `/content/{content_id}` | — | 204 | 401, 404 | 013 |
-| 23 | POST | `/content/{content_id}/regenerate` | `RegenerateRequest` + `Idempotency-Key` | 202 `GenerationOut` | 401, 404, 409, 422, 429 | 014, 012 |
+| 23 | POST | `/content/{content_id}/regenerate` | `RegenerateRequest` + `Idempotency-Key` | 202 `GenerationOut` | 401, 404, 409, 422, 429 | 014, 012 (done) |
 
 Every operation also implicitly declares 500 `internal.error`. Stubs additionally declare 501
 until implemented. The 413 and 415 behavior of row 14 (size and file-type checks) is raised by
@@ -108,5 +108,6 @@ Owning features add validators but must not add, remove or rename fields without
 | `image_model` | string or null | |
 | `brand_kit_snapshot` | `BrandKitSnapshot{id: UUID, name: str, colors: list[ColorEntry], fonts: Fonts, logo_kinds: list[LogoKind]}` | Never includes storage paths |
 | `is_favorite` | boolean | |
-| `versions` | list of `ContentVersion{id: UUID, created_at}` | |
+| `versions` | list of `ContentVersion{id: UUID, created_at, source_content_id: UUID \| null}` | Full version chain ordered by `(created_at, id)` (014) |
+| `regeneration` | `RegenerationDefaults` | Pre-filled choices and `image_retry_available` (014) |
 | `created_at`, `updated_at` | `UtcDateTime` | |

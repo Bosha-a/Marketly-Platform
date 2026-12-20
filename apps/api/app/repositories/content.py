@@ -23,17 +23,33 @@ class ContentRepo:
     async def get(self, content_id: UUID) -> dict[str, Any] | None:
         """Fetch a single content item by ID, returning None if absent or hidden by RLS.
 
-        The linked generation's ``logo_overlay`` is embedded under ``generations`` through the
-        composite (generation_id, user_id) foreign key, so RLS applies to both tables.
+        The linked generation's fields are embedded under ``generations`` through the
+        composite ``(generation_id, user_id)`` foreign key, disambiguated from
+        ``generations_source_content_user_fkey`` so RLS applies to both tables.
         """
         resp = (
             await self._db.table("content_items")
-            .select("*, generations(logo_overlay)")
+            .select(
+                "*, generations!content_items_generation_user_fkey("
+                "brand_kit_id, provider, text_model, image_model, logo_overlay, status, output)"
+            )
             .eq("id", str(content_id))
             .execute()
         )
         rows = cast(list[dict[str, Any]], resp.data)
         return dict(rows[0]) if rows else None
+
+    async def versions(self, version_group_id: UUID) -> builtins.list[dict[str, Any]]:
+        """Return every item in ``version_group_id`` ordered by ``(created_at, id)`` ascending."""
+        resp = await (
+            self._db.table("content_items")
+            .select("id, created_at, source_content_id")
+            .eq("version_group_id", str(version_group_id))
+            .order("created_at", desc=False)
+            .order("id", desc=False)
+            .execute()
+        )
+        return cast(builtins.list[dict[str, Any]], resp.data)
 
     async def list(
         self,

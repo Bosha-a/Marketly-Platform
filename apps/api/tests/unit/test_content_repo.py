@@ -113,6 +113,7 @@ async def test_repo_methods_stay_on_user_db() -> None:
     await repo.delete(item_id)
     await repo.pending_cleanup(limit=20)
     await repo.mark_removed(["u/g/c.png"])
+    await repo.versions(item_id)
 
     assert db.tables == [
         "content_items",
@@ -122,4 +123,20 @@ async def test_repo_methods_stay_on_user_db() -> None:
         "content_items",
         "generated_image_cleanup",
         "generated_image_cleanup",
+        "content_items",
     ]
+
+
+async def test_versions_orders_oldest_first_by_created_at_and_id() -> None:
+    group_id = uuid4()
+    builder = _FakeBuilder(response_data=[])
+    db = _FakeUserDb(builder)
+    repo = ContentRepo(db, uuid4())  # type: ignore[arg-type]
+
+    await repo.versions(group_id)
+
+    assert db.tables == ["content_items"]
+    assert ("select", ("id, created_at, source_content_id",)) in builder.calls
+    assert ("eq", ("version_group_id", str(group_id))) in builder.calls
+    assert ("order", ("created_at", False)) in builder.calls
+    assert ("order", ("id", False)) in builder.calls

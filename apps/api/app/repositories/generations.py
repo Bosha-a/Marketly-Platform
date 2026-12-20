@@ -59,8 +59,10 @@ class GenerationRepo:
     ) -> StartResult:
         """Atomically check idempotency/limits and insert a queued row via ``start_generation``.
 
-        ``slot_available`` is False when the API has no in-process slot for a new job; the
-        function then still replays a matching key but refuses to insert.
+        ``p_row`` may include ``source_content_id`` and ``regenerate_scope`` (both set or both
+        null) for regeneration jobs (014). ``slot_available`` is False when the API has no
+        in-process slot for a new job; the function then still replays a matching key but
+        refuses to insert.
         """
         resp = await self._db.rpc(
             "start_generation",
@@ -88,6 +90,22 @@ class GenerationRepo:
             return StartResult(outcome=outcome, retry_after_s=int(payload["retry_after_s"]))
 
         return StartResult(outcome=outcome)
+
+    async def source_for(self, content_id: UUID) -> dict[str, Any] | None:
+        """Fetch a source content item and its generation under the caller's token, or None."""
+        resp = await (
+            self._db.table("content_items")
+            .select(
+                "*, generations!content_items_generation_user_fkey("
+                "brand_kit_id, platform, provider, text_model, image_model, "
+                "brief, goal, call_to_action, include_hashtags, output, "
+                "logo_overlay, status, prompt_version)"
+            )
+            .eq("id", str(content_id))
+            .execute()
+        )
+        rows = cast(list[dict[str, Any]], resp.data)
+        return dict(rows[0]) if rows else None
 
     async def find_by_key(self, idem_key: str) -> dict[str, Any] | None:
         """Look up an active (last 24 h) generation by idempotency key, or None."""

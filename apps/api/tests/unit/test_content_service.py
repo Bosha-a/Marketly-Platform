@@ -229,7 +229,16 @@ async def test_patch_enforces_platform_caption_limit_and_revert(
                 "is_favorite": False,
                 "created_at": "2026-12-15T23:30:00-05:00",
                 "updated_at": "2026-12-15T23:30:00-05:00",
-                "generations": {"logo_overlay": None},
+                "generations": {
+                    "brand_kit_id": str(uuid4()),
+                    "provider": "gemini",
+                    "text_model": "fake-text-gemini",
+                    "image_model": "fake-image-gemini",
+                    "logo_overlay": None,
+                    "status": "succeeded",
+                    "output": "caption_and_image",
+                },
+                "version_group_id": str(item_id),
             }
             self.updated_fields: list[dict[str, Any]] = []
             self.reverted = False
@@ -237,6 +246,16 @@ async def test_patch_enforces_platform_caption_limit_and_revert(
         async def get(self, content_id: UUID) -> dict[str, Any] | None:
             assert content_id == item_id
             return dict(self.row)
+
+        async def versions(self, version_group_id: UUID) -> list[dict[str, Any]]:
+            assert str(version_group_id) == self.row["version_group_id"]
+            return [
+                {
+                    "id": str(item_id),
+                    "created_at": self.row["created_at"],
+                    "source_content_id": None,
+                }
+            ]
 
         async def update(self, content_id: UUID, fields: dict[str, Any]) -> dict[str, Any] | None:
             assert content_id == item_id
@@ -321,3 +340,98 @@ def test_content_patch_refuses_caption_over_largest_platform_limit() -> None:
     assert ContentPatch(caption="x" * CAPTION_MAX_LENGTH).caption is not None
     with pytest.raises(ValidationError):
         ContentPatch(caption="x" * (CAPTION_MAX_LENGTH + 1))
+
+
+@pytest.mark.parametrize(
+    ("status", "output", "image_path", "kit_id", "expected_retry"),
+    [
+        ("partially_succeeded", "caption_and_image", None, str(uuid4()), True),
+        ("partially_succeeded", "caption_and_image", "u/g/c.png", str(uuid4()), False),
+        ("succeeded", "caption_and_image", None, str(uuid4()), False),
+        ("partially_succeeded", "caption", None, None, False),
+    ],
+)
+async def test_get_detail_populates_regeneration_defaults_and_versions(
+    monkeypatch: pytest.MonkeyPatch,
+    status: str,
+    output: str,
+    image_path: str | None,
+    kit_id: str | None,
+    expected_retry: bool,
+) -> None:
+    item_id = uuid4()
+    root_id = uuid4()
+    gen_id = uuid4()
+    overlay = (
+        {"logo": "primary", "position": "bottom_right"} if output == "caption_and_image" else None
+    )
+
+    class _DetailRepo:
+        async def get(self, _cid: UUID) -> dict[str, Any] | None:
+            return {
+                "id": str(item_id),
+                "generation_id": str(gen_id),
+                "source_content_id": str(root_id),
+                "version_group_id": str(root_id),
+                "platform": "instagram",
+                "caption": "Caption",
+                "original_caption": "Original",
+                "hashtags": [],
+                "image_path": image_path,
+                "image_width": 1080 if image_path else None,
+                "image_height": 1350 if image_path else None,
+                "provider": "gemini",
+                "text_model": "fake-text-gemini",
+                "image_model": "fake-image-gemini" if output == "caption_and_image" else None,
+                "brand_kit_snapshot": {
+                    "id": str(uuid4()),
+                    "name": "Archived Kit",
+                    "colors": [{"hex": "#112233", "role": "primary"}],
+                    "fonts": {
+                        "heading": {"family": "Inter", "fallback": "sans-serif"},
+                        "body": {"family": "Inter", "fallback": "sans-serif"},
+                    },
+                    "logo_kinds": ["primary"] if overlay else [],
+                },
+                "is_favorite": False,
+                "created_at": "2026-12-20T10:01:00Z",
+                "updated_at": "2026-12-20T10:01:00Z",
+                "generations": {
+                    "brand_kit_id": kit_id,
+                    "provider": "gemini",
+                    "text_model": "fake-text-gemini",
+                    "image_model": "fake-image-gemini" if output == "caption_and_image" else None,
+                    "logo_overlay": overlay,
+                    "status": status,
+                    "output": output,
+                },
+            }
+
+        async def versions(self, group_id: UUID) -> list[dict[str, Any]]:
+            assert group_id == root_id
+            return [
+                {
+                    "id": str(root_id),
+                    "created_at": "2026-12-20T10:00:00Z",
+                    "source_content_id": None,
+                },
+                {
+                    "id": str(item_id),
+                    "created_at": "2026-12-20T10:01:00Z",
+                    "source_content_id": str(root_id),
+                },
+            ]
+
+    async def fake_signed_urls(*_a: Any, **_kw: Any) -> dict[str, tuple[str, int]]:
+        return {}
+
+    monkeypatch.setattr(content_module.signing, "signed_urls", fake_signed_urls)
+
+    service = ContentService(_DetailRepo(), _settings())  # type: ignore[arg-type]
+    out = await service.get_detail(item_id)
+
+    assert out.regeneration.brand_kit_id == (UUID(kit_id) if kit_id else None)
+    assert out.regeneration.brand_kit_name == "Archived Kit"
+    assert out.regeneration.image_retry_available is expected_retry
+    assert [v.id for v in out.versions] == [root_id, item_id]
+    assert [v.source_content_id for v in out.versions] == [None, root_id]

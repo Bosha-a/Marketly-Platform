@@ -195,6 +195,33 @@ class ContentService:
                     download=download_name,
                 )
 
+        gen = row.get("generations") or {}
+        snapshot_out = _snapshot_to_out(row["brand_kit_snapshot"])
+        group_id_raw = row.get("version_group_id") or row["id"]
+        version_rows = await self._repo.versions(UUID(str(group_id_raw)))
+        versions = [
+            {
+                "id": vr["id"],
+                "created_at": _parse_utc(vr["created_at"]),
+                "source_content_id": vr.get("source_content_id"),
+            }
+            for vr in version_rows
+        ]
+        image_retry_available = (
+            gen.get("status") == "partially_succeeded"
+            and gen.get("output") == "caption_and_image"
+            and row.get("image_path") is None
+        )
+        regeneration = {
+            "brand_kit_id": gen.get("brand_kit_id"),
+            "brand_kit_name": snapshot_out.name,
+            "provider": gen.get("provider", row["provider"]),
+            "text_model": gen.get("text_model", row["text_model"]),
+            "image_model": gen.get("image_model", row.get("image_model")),
+            "logo_overlay": gen.get("logo_overlay"),
+            "image_retry_available": image_retry_available,
+        }
+
         return ContentItemOut.model_validate(
             {
                 "id": row["id"],
@@ -211,12 +238,13 @@ class ContentService:
                 "provider": row["provider"],
                 "text_model": row["text_model"],
                 "image_model": row.get("image_model"),
-                "brand_kit_snapshot": _snapshot_to_out(row["brand_kit_snapshot"]),
+                "brand_kit_snapshot": snapshot_out,
                 "is_favorite": bool(row.get("is_favorite", False)),
-                "versions": [],
+                "versions": versions,
                 "created_at": created_at,
                 "updated_at": _parse_utc(row["updated_at"]),
-                "logo_overlay": (row.get("generations") or {}).get("logo_overlay"),
+                "logo_overlay": gen.get("logo_overlay"),
+                "regeneration": regeneration,
             }
         )
 

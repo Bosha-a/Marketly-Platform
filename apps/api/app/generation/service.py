@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
 from fastapi import Depends, Request
@@ -43,6 +43,7 @@ from app.prompts import PROMPT_VERSION
 from app.providers import ModelRegistry, ProviderAdapter, get_registry
 from app.repositories.generations import GenerationRepo
 from app.schemas.common import ErrorBody
+from app.schemas.content import RegenerateRequest
 from app.schemas.credentials import Provider
 from app.schemas.generations import GenerationCreate, GenerationOut
 from app.services.brand_kits import BrandKitService, get_brand_kit_service
@@ -139,28 +140,11 @@ class GenerationService:
             )
 
         request_hash = request_hash_for(GENERATION_CREATE_SCOPE, req)
-        if idem_key is not None:
-            existing = await self._repo.find_by_key(idem_key)
-            if existing is not None:
-                if existing.get("request_hash") != request_hash:
-                    raise ApiError(
-                        status=409,
-                        code=IDEMPOTENCY_KEY_REUSED,
-                        message=IDEMPOTENCY_KEY_REUSED_MESSAGE,
-                    )
-                # An admitted but undispatched row falls through: the checks below must pass
-                # before this request may run it (see ``_replay``).
-                if not self._needs_dispatch(existing):
-                    return _to_out(existing), True
+        replay = await self._check_replay(idem_key, request_hash)
+        if replay is not None:
+            return replay
 
-        remaining_s = (self._user.expires_at - datetime.now(UTC)).total_seconds()
-        if remaining_s < MIN_TOKEN_LIFETIME_S:
-            raise ApiError(
-                status=401,
-                code=AUTH_TOKEN_EXPIRED,
-                message=AUTH_MESSAGES[AUTH_TOKEN_EXPIRED],
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+        self._require_token_lifetime()
 
         selection = self._registry.require_selection(
             req.provider,
@@ -200,6 +184,127 @@ class GenerationService:
             "prompt_version": PROMPT_VERSION,
         }
 
+        return await self._admit(
+            row_payload,
+            idem_key,
+            request_hash,
+            selection.provider,
+            stored_key,
+        )
+
+    async def regenerate(
+        self,
+        content_id: UUID,
+        req: RegenerateRequest,
+        idem_key: str | None = None,
+    ) -> tuple[GenerationOut, bool]:
+        """Validate preconditions in R1 order, admit via ``start_generation``, and submit."""
+        source = await self._repo.source_for(content_id)
+        if source is None:
+            raise not_found("content")
+        source_gen = source.get("generations")
+        if not isinstance(source_gen, dict):
+            raise not_found("content")
+
+        request_hash = request_hash_for(f"content.regenerate.v1:{content_id}", req)
+        replay = await self._check_replay(idem_key, request_hash)
+        if replay is not None:
+            return replay
+
+        self._require_token_lifetime()
+
+        output_mode: Literal["caption", "caption_and_image"] = (
+            "caption" if req.scope == "caption" else "caption_and_image"
+        )
+        selection = self._registry.require_selection(
+            req.provider,
+            req.text_model,
+            req.image_model,
+            output_mode,
+        )
+
+        kit_snapshot = await self._brand_kits.snapshot_for_kit(req.brand_kit_id)
+        if req.logo_overlay is not None:
+            kind = req.logo_overlay.logo.value
+            if not any(logo.get("kind") == kind for logo in kit_snapshot.get("logos", [])):
+                raise ApiError(
+                    status=422,
+                    code=BRAND_KIT_LOGO_MISSING,
+                    message=BRAND_KIT_LOGO_MISSING_MESSAGE,
+                    details={"logo": kind},
+                )
+        stored_key = await self._credentials.get_key_for_job(self._user.id, selection.provider)
+
+        row_payload: dict[str, Any] = {
+            "id": str(uuid4()),
+            "brand_kit_id": str(req.brand_kit_id),
+            "brand_kit_snapshot": kit_snapshot,
+            "platform": source_gen["platform"],
+            "provider": selection.provider.value,
+            "text_model": selection.text_model,
+            "image_model": selection.image_model,
+            "brief": source_gen["brief"],
+            "goal": source_gen["goal"],
+            "call_to_action": source_gen.get("call_to_action"),
+            "include_hashtags": bool(source_gen["include_hashtags"]),
+            "output": output_mode,
+            "logo_overlay": (
+                req.logo_overlay.model_dump(mode="json") if req.logo_overlay else None
+            ),
+            "prompt_version": PROMPT_VERSION,
+            "source_content_id": str(content_id),
+            "regenerate_scope": req.scope,
+        }
+
+        return await self._admit(
+            row_payload,
+            idem_key,
+            request_hash,
+            selection.provider,
+            stored_key,
+        )
+
+    async def _check_replay(
+        self,
+        idem_key: str | None,
+        request_hash: str,
+    ) -> tuple[GenerationOut, bool] | None:
+        if idem_key is None:
+            return None
+        existing = await self._repo.find_by_key(idem_key)
+        if existing is None:
+            return None
+        if existing.get("request_hash") != request_hash:
+            raise ApiError(
+                status=409,
+                code=IDEMPOTENCY_KEY_REUSED,
+                message=IDEMPOTENCY_KEY_REUSED_MESSAGE,
+            )
+        # An admitted but undispatched row falls through: the checks below must pass
+        # before this request may run it (see ``_replay``).
+        if not self._needs_dispatch(existing):
+            return _to_out(existing), True
+        return None
+
+    def _require_token_lifetime(self) -> None:
+        remaining_s = (self._user.expires_at - datetime.now(UTC)).total_seconds()
+        if remaining_s < MIN_TOKEN_LIFETIME_S:
+            raise ApiError(
+                status=401,
+                code=AUTH_TOKEN_EXPIRED,
+                message=AUTH_MESSAGES[AUTH_TOKEN_EXPIRED],
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+    async def _admit(
+        self,
+        row_payload: dict[str, Any],
+        idem_key: str | None,
+        request_hash: str,
+        provider: Provider,
+        stored_key: StoredKey,
+    ) -> tuple[GenerationOut, bool]:
+        """Reserve a slot, call ``start_generation``, map errors, and submit or replay."""
         new_id = UUID(str(row_payload["id"]))
         # The in-process slot bounds running jobs in a way owner writes to ``status`` can't
         # lift. start_generation refuses to insert without one, so a refusal leaves the key
@@ -214,10 +319,10 @@ class GenerationService:
                 slot_available=reserved,
             )
             if result.outcome == "created" and result.row is not None:
-                return self._submit(result.row, stored_key, selection.provider), False
+                return self._submit(result.row, stored_key, provider), False
             self._job_runner.unclaim(new_id)
             if result.outcome == "replayed" and result.row is not None:
-                return self._replay(result.row, stored_key, selection.provider, reserved), True
+                return self._replay(result.row, stored_key, provider, reserved), True
         except BaseException:
             self._job_runner.unclaim(new_id)
             if reserved:
