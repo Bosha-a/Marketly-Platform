@@ -130,9 +130,7 @@ PROVIDER_VERIFY_UNREACHABLE_RECHECK_MESSAGE = (
 )
 GENERATION_NOT_CANCELABLE_MESSAGE = "This generation has already finished."
 GENERATION_INTERRUPTED_MESSAGE = "This generation was interrupted. Please try again."
-CONTENT_SOURCE_DELETED_MESSAGE = (
-    "The original post was deleted while this version was being made."
-)
+CONTENT_SOURCE_DELETED_MESSAGE = "The original post was deleted while this version was being made."
 IDEMPOTENCY_KEY_REUSED_MESSAGE = "This request key was already used for a different request."
 RATE_LIMITED_CONCURRENT_MESSAGE = (
     "You already have 3 generations running. Try again when one finishes."

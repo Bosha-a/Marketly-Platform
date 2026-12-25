@@ -92,9 +92,7 @@ class _FakeAdapter:
 
     async def generate_caption(self, *_args: Any, **_kwargs: Any) -> CaptionResult:
         self.caption_calls += 1
-        return CaptionResult(
-            text='{"caption": "New regenerated caption", "hashtags": ["fresh"]}'
-        )
+        return CaptionResult(text='{"caption": "New regenerated caption", "hashtags": ["fresh"]}')
 
     async def generate_image(self, *_args: Any, **_kwargs: Any) -> ImageResult:
         self.image_calls += 1
