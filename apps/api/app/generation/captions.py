@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -85,6 +86,11 @@ def _is_valid_unicode(text: str) -> bool:
 def utf16_len(text: str) -> int:
     """Return the length of ``text`` in UTF-16 code units."""
     return len(text.encode("utf-16-le")) // 2
+
+
+def hashtag_suffix(hashtags: Sequence[str]) -> str:
+    """Return the text hashtags add after a caption when the post is copied."""
+    return f"\n\n{' '.join(hashtags)}" if hashtags else ""
 
 
 def _normalize_hashtags(raw_tags: list[str], max_count: int) -> list[str]:
@@ -181,7 +187,7 @@ def fit_caption(
         )
 
     while True:
-        suffix = f"\n\n{' '.join(hashtags)}" if hashtags else ""
+        suffix = hashtag_suffix(hashtags)
         if utf16_len(parsed.caption + suffix) <= spec.caption_hard_limit:
             return ParsedCaption(caption=parsed.caption, hashtags=hashtags)
         budget = spec.caption_hard_limit - utf16_len(suffix) - 1

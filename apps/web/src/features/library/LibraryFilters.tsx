@@ -68,20 +68,23 @@ function utcIsoToLocalDay(iso?: string): string {
   return `${y}-${m}-${d}`;
 }
 
+/** The last included local day of an exclusive `created_to`. */
+function exclusiveEndToLocalDay(iso?: string): string {
+  if (!iso) {
+    return "";
+  }
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) {
+    return "";
+  }
+  dt.setDate(dt.getDate() - 1);
+  return utcIsoToLocalDay(dt.toISOString());
+}
+
 export function LibraryFilters({ filters, kits, onChange }: LibraryFiltersProps) {
   const [searchDraft, setSearchDraft] = useState(filters.q ?? "");
   const [fromDay, setFromDay] = useState(() => utcIsoToLocalDay(filters.created_from));
-  const [toDay, setToDay] = useState(() => {
-    if (!filters.created_to) {
-      return "";
-    }
-    const dt = new Date(filters.created_to);
-    if (Number.isNaN(dt.getTime())) {
-      return "";
-    }
-    dt.setDate(dt.getDate() - 1);
-    return utcIsoToLocalDay(dt.toISOString());
-  });
+  const [toDay, setToDay] = useState(() => exclusiveEndToLocalDay(filters.created_to));
 
   const searchTooShort =
     searchDraft.trim().length > 0 && searchDraft.trim().length < SEARCH_MIN_LENGTH;
@@ -100,6 +103,17 @@ export function LibraryFilters({ filters, kits, onChange }: LibraryFiltersProps)
       );
     }
   }, [filters.q]);
+
+  // The date inputs follow the applied range too. A reversed range is never applied, so it stays
+  // as typed until the applied one changes.
+  useEffect(() => {
+    setFromDay(utcIsoToLocalDay(filters.created_from));
+    setToDay(exclusiveEndToLocalDay(filters.created_to));
+  }, [filters.created_from, filters.created_to]);
+
+  // A saved link can filter by a deleted kit, or by one that hasn't loaded yet.
+  const kitMissing =
+    filters.brand_kit_id !== undefined && !kits.some((kit) => kit.id === filters.brand_kit_id);
 
   useEffect(() => {
     const trimmed = searchDraft.trim();
@@ -192,6 +206,9 @@ export function LibraryFilters({ filters, kits, onChange }: LibraryFiltersProps)
           }}
         >
           <option value="">All Brand Kits</option>
+          {kitMissing && (
+            <option value={filters.brand_kit_id}>Selected Brand Kit (unavailable)</option>
+          )}
           {kits.map((kit) => (
             <option key={kit.id} value={kit.id}>
               {kit.name}

@@ -65,3 +65,9 @@ CI enforces that any pull request modifying `packages/api-client/openapi.json` a
 - **changed**: Content Library endpoints implemented (`GET /api/v1/content`, `PATCH /api/v1/content/{content_id}`, `DELETE /api/v1/content/{content_id}`) and their `501` stub responses removed (feature 013).
 - **changed**: `GET /api/v1/content/{content_id}` `download_url` now signs downloads as `marketly-<platform>-<YYYY-MM-DD>.png` (UTC date of `created_at`) instead of `<platform>-<YYYYmmdd-HHMM>.png`.
 - **changed**: `PATCH /api/v1/content/{content_id}` (`ContentPatch`) enforces exactly one action per request (`caption`, `revert_caption: true`, or `is_favorite`), trims captions, and validates them against platform character limits (`422 validation.failed`). The schema also caps `caption` at 63,206 characters (`maxLength`, the largest platform limit), so oversized bodies are refused before any lookup; `GET /api/v1/content` enforces `created_from < created_to` (`422 validation.failed`).
+
+## 2026-12-25
+
+- **changed**: `PATCH /api/v1/content/{content_id}` counts the caption plus its hashtags, in UTF-16 units, against the platform limit, as generation does. An edit that fits only without its hashtags now returns `422 validation.failed` with `details.fields.caption`.
+- **changed**: a blank caption in `PATCH /api/v1/content/{content_id}` is reported under `details.fields.caption` instead of `details.fields.body`.
+- **changed**: `PATCH /api/v1/content/{content_id}` returns `200` with `image_url` and `download_url` set to `null` when the change is saved but the image links can't be signed, instead of `500`.

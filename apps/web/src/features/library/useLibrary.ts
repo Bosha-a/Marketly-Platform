@@ -44,6 +44,12 @@ export interface LibraryApiClient {
 const VALID_PLATFORMS = new Set<Platform>(["facebook", "instagram", "linkedin"]);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/**
+ * Signed image links expire after 10 minutes (`CONTENT_SIGNED_URL_TTL_S` in the API), so screens
+ * that stay open renew them a little earlier.
+ */
+export const SIGNED_URL_REFRESH_MS = 8 * 60 * 1000;
+
 /** Query keys: lists and details live under one root so a delete can update both. */
 export const contentKeys = {
   all: ["content"] as const,
@@ -204,6 +210,7 @@ export function useLibrary(options: UseLibraryOptions = {}) {
       }
       return res.data;
     },
+    refetchInterval: SIGNED_URL_REFRESH_MS,
     getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
   });
 
