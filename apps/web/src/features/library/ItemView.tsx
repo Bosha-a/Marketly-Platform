@@ -54,6 +54,7 @@ export function ItemView({
     item,
     isLoading,
     isNotFound,
+    isDeleted,
     isError,
     error,
     refetch,
@@ -77,6 +78,15 @@ export function ItemView({
 
   if (isLoading) {
     return <p role="status">Loading post…</p>;
+  }
+
+  if (isDeleted) {
+    return (
+      <section aria-label="Post deleted">
+        <p role="status">Post deleted.</p>
+        <a href="/library">Back to library</a>
+      </section>
+    );
   }
 
   if (isNotFound) {

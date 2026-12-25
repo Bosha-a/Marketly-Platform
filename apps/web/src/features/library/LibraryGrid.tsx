@@ -80,7 +80,10 @@ export function LibraryGrid({
     );
   }
 
-  if (items.length === 0 && hasActiveFilters) {
+  // Deleting every loaded post can leave more pages; then the list below still offers "Load more".
+  const isEmpty = items.length === 0 && !hasNextPage;
+
+  if (isEmpty && hasActiveFilters) {
     return (
       <section aria-label="No matching posts">
         <p>No posts match these filters.</p>
@@ -93,7 +96,7 @@ export function LibraryGrid({
     );
   }
 
-  if (items.length === 0) {
+  if (isEmpty) {
     return (
       <section aria-label="Empty library">
         <p>You don&apos;t have any saved posts yet.</p>

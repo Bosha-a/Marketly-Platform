@@ -306,4 +306,26 @@ describe("LibraryGrid", () => {
 
     resolvePatch({ data: { ...item, caption: "Optimistic", is_favorite: true } });
   });
+
+  it.each([false, true])(
+    "keeps Load more when every loaded post is gone but more pages exist (filters: %s)",
+    (hasActiveFilters) => {
+      const onLoadMore = vi.fn();
+      render(
+        <LibraryGrid
+          items={[]}
+          isLoading={false}
+          isError={false}
+          hasNextPage
+          isFetchingNextPage={false}
+          hasActiveFilters={hasActiveFilters}
+          onLoadMore={onLoadMore}
+          onRetry={vi.fn()}
+        />,
+      );
+      expect(screen.queryByText(/any saved posts yet|no posts match/i)).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: /load more/i }));
+      expect(onLoadMore).toHaveBeenCalledTimes(1);
+    },
+  );
 });

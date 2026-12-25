@@ -88,4 +88,39 @@ describe("LibraryFilters", () => {
     expect(onChange).not.toHaveBeenCalled();
     expect(screen.getByText(/end date must be on or after/i)).toBeInTheDocument();
   });
+
+  it("empties the date inputs when the range is cleared from outside", () => {
+    const applied = localDayRangeToUtc("2026-12-10", "2026-12-12");
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <LibraryFilters filters={applied} kits={[]} onChange={onChange} />,
+    );
+    expect(screen.getByLabelText(/from date/i)).toHaveValue("2026-12-10");
+    expect(screen.getByLabelText(/to date/i)).toHaveValue("2026-12-12");
+
+    rerender(<LibraryFilters filters={{}} kits={[]} onChange={onChange} />);
+    expect(screen.getByLabelText(/from date/i)).toHaveValue("");
+    expect(screen.getByLabelText(/to date/i)).toHaveValue("");
+
+    // The old From date must not come back with the next edit.
+    fireEvent.change(screen.getByLabelText(/to date/i), { target: { value: "2026-12-20" } });
+    expect(onChange).toHaveBeenLastCalledWith(localDayRangeToUtc(undefined, "2026-12-20"));
+  });
+
+  it("shows an active kit filter that is not in the list, and lets it be cleared", () => {
+    const onChange = vi.fn();
+    render(
+      <LibraryFilters
+        filters={{ brand_kit_id: "deleted-kit" }}
+        kits={[{ id: "kit-1", name: "Roastery" }]}
+        onChange={onChange}
+      />,
+    );
+    const select = screen.getByLabelText(/brand kit/i);
+    expect(select).toHaveValue("deleted-kit");
+    expect(select).toHaveDisplayValue(/unavailable/i);
+
+    fireEvent.change(select, { target: { value: "" } });
+    expect(onChange).toHaveBeenLastCalledWith({});
+  });
 });

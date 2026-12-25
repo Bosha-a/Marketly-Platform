@@ -435,3 +435,146 @@ async def test_get_detail_populates_regeneration_defaults_and_versions(
     assert out.regeneration.image_retry_available is expected_retry
     assert [v.id for v in out.versions] == [root_id, item_id]
     assert [v.source_content_id for v in out.versions] == [None, root_id]
+
+
+def _detail_row(*, hashtags: list[str], platform: str = "instagram") -> dict[str, Any]:
+    item_id = uuid4()
+    gen_id = uuid4()
+    font = {"family": "Inter", "fallback": "sans-serif"}
+    return {
+        "id": str(item_id),
+        "generation_id": str(gen_id),
+        "source_content_id": None,
+        "platform": platform,
+        "caption": "Before",
+        "original_caption": "Before",
+        "hashtags": hashtags,
+        "image_path": f"{uuid4()}/{gen_id}/{item_id}.png",
+        "image_width": 1080,
+        "image_height": 1350,
+        "provider": "gemini",
+        "text_model": "fake-text-gemini",
+        "image_model": "fake-image-gemini",
+        "brand_kit_snapshot": {
+            "id": str(uuid4()),
+            "name": "Kit",
+            "colors": [{"hex": "#112233", "role": "primary"}],
+            "fonts": {"heading": font, "body": font},
+            "logo_kinds": [],
+        },
+        "is_favorite": False,
+        "created_at": "2026-12-15T10:00:00Z",
+        "updated_at": "2026-12-15T10:00:00Z",
+        "generations": {"logo_overlay": None},
+    }
+
+
+class _RowRepo:
+    """In-memory single-row repo that records cleanup reads."""
+
+    def __init__(self, row: dict[str, Any]) -> None:
+        self.row = row
+        self.cleanup_reads = 0
+
+    async def list(self, *_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+        return []
+
+    async def get(self, _content_id: UUID) -> dict[str, Any]:
+        return dict(self.row)
+
+    async def update(self, _content_id: UUID, fields: dict[str, Any]) -> dict[str, Any]:
+        self.row.update(fields)
+        return dict(self.row)
+
+    async def delete(self, _content_id: UUID) -> bool:
+        return True
+
+    async def versions(self, _group_id: UUID) -> list[dict[str, Any]]:
+        return []
+
+    async def pending_cleanup(self, limit: int = 20) -> list[str]:
+        _ = limit
+        self.cleanup_reads += 1
+        return []
+
+
+async def _storage_down(*_args: Any, **_kwargs: Any) -> Any:
+    raise RuntimeError("storage unavailable")
+
+
+async def test_patch_succeeds_without_links_when_signing_fails_but_detail_still_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.schemas.content import ContentPatch
+
+    monkeypatch.setattr(content_module.signing, "signed_urls", _storage_down)
+    repo = _RowRepo(_detail_row(hashtags=[]))
+    service = ContentService(repo, _settings())  # type: ignore[arg-type]
+
+    out = await service.patch(uuid4(), ContentPatch(is_favorite=True))
+
+    assert out.is_favorite is True
+    assert out.image_url is None
+    assert out.download_url is None
+    with pytest.raises(RuntimeError):
+        await service.get_detail(uuid4())
+
+
+@pytest.mark.parametrize(
+    ("caption", "hashtags", "allowed"),
+    [
+        ("a" * 2200, [], True),
+        ("a" * 2193, ["#tags"], True),  # 2193 + blank line (2) + "#tags" (5) = 2200
+        ("a" * 2194, ["#tags"], False),
+        ("🔥" * 1100, [], True),  # Two UTF-16 units each, as generation counts them.
+        ("🔥" * 1101, [], False),
+    ],
+)
+async def test_patch_counts_caption_with_hashtags_like_generation(
+    monkeypatch: pytest.MonkeyPatch,
+    caption: str,
+    hashtags: list[str],
+    allowed: bool,
+) -> None:
+    from app.errors import ApiError
+    from app.schemas.content import ContentPatch
+
+    monkeypatch.setattr(content_module.signing, "signed_urls", _storage_down)
+    repo = _RowRepo(_detail_row(hashtags=hashtags))
+    service = ContentService(repo, _settings())  # type: ignore[arg-type]
+
+    if allowed:
+        assert (await service.patch(uuid4(), ContentPatch(caption=caption))).caption == caption
+        return
+    with pytest.raises(ApiError) as exc_info:
+        await service.patch(uuid4(), ContentPatch(caption=caption))
+    assert exc_info.value.status == 422
+    assert "2200" in exc_info.value.details["fields"]["caption"]
+    assert repo.row["caption"] == "Before"
+
+
+def test_blank_caption_error_is_reported_on_the_caption_field() -> None:
+    from pydantic import ValidationError
+
+    from app.schemas.content import ContentPatch
+
+    with pytest.raises(ValidationError) as exc_info:
+        ContentPatch.model_validate({"caption": "   "})
+    error = exc_info.value.errors()[0]
+    assert error["loc"] == ("caption",)
+    assert "Caption cannot be blank." in error["msg"]
+
+
+async def test_list_and_delete_do_not_wait_for_image_cleanup() -> None:
+    class _Storage:
+        async def upload(self, *_args: Any) -> None: ...
+
+        async def remove(self, _paths: list[str]) -> None: ...
+
+    repo = _RowRepo(_detail_row(hashtags=[]))
+    service = ContentService(repo, _settings(), _Storage())  # type: ignore[arg-type]
+
+    await service.list(ContentFilters(), PageParams(limit=20))
+    await service.delete(uuid4())
+
+    assert repo.cleanup_reads == 0

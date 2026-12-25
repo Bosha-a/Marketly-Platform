@@ -72,3 +72,9 @@ CI enforces that any pull request modifying `packages/api-client/openapi.json` a
 - **added**: `ContentItemOut.regeneration` (`RegenerationDefaults`: `brand_kit_id` null when the kit was deleted, `brand_kit_name`, `provider`, `text_model`, `image_model`, `logo_overlay`, `image_retry_available`) on `GET /api/v1/content/{content_id}`.
 - **added**: `ContentVersion.source_content_id` (`uuid | null`) on `GET /api/v1/content/{content_id}`; `versions` now returns every item in the post's `version_group_id` ordered by `(created_at, id)`.
 - **added**: stored job error code `content.source_deleted` (`generations.error` returned by `GET /api/v1/generations/{generation_id}`) when a regeneration's source post is deleted before or during the run ("The original post was deleted while this version was being made.").
+
+## 2026-12-25
+
+- **changed**: `PATCH /api/v1/content/{content_id}` counts the caption plus its hashtags, in UTF-16 units, against the platform limit, as generation does. An edit that fits only without its hashtags now returns `422 validation.failed` with `details.fields.caption`.
+- **changed**: a blank caption in `PATCH /api/v1/content/{content_id}` is reported under `details.fields.caption` instead of `details.fields.body`.
+- **changed**: `PATCH /api/v1/content/{content_id}` returns `200` with `image_url` and `download_url` set to `null` when the change is saved but the image links can't be signed, instead of `500`.

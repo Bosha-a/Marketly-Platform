@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -13,9 +14,10 @@ from fastapi import Depends, Request
 
 from app.auth.deps import CurrentUser, get_current_user
 from app.config import Settings
-from app.db.user_db import UserDb, get_user_db
+from app.db.user_db import UserDb, get_user_db, user_db_for
 from app.domain.platforms import PLATFORMS
 from app.errors import VALIDATION_FAILED, ApiError, not_found
+from app.generation.captions import hashtag_suffix, utf16_len
 from app.generation.runner import GeneratedImageStorage, UserGeneratedStorage
 from app.repositories.content import ContentRepo
 from app.schemas.brand_kits import LogoKind, Platform
@@ -31,6 +33,7 @@ from app.storage import signing
 
 GENERATED_IMAGES_BUCKET: Literal["generated-images"] = "generated-images"
 CONTENT_SIGNED_URL_TTL_S = 600
+IMAGE_CLEANUP_TIMEOUT_S = 60
 logger = logging.getLogger(__name__)
 
 
@@ -163,11 +166,14 @@ class ContentService:
             last = visible[-1]
             next_cursor = encode_cursor(_parse_utc(last["created_at"]), UUID(str(last["id"])))
 
-        await self.drain_cleanup()
         return Page(items=items, next_cursor=next_cursor)
 
     async def get_detail(self, content_id: UUID) -> ContentItemOut:
         """Return full detail for one content item, or raise 404 ``content.not_found``."""
+        return await self._detail(content_id, require_links=True)
+
+    async def _detail(self, content_id: UUID, *, require_links: bool) -> ContentItemOut:
+        """Build the detail; without ``require_links`` a signing failure gives null links."""
         row = await self._repo.get(content_id)
         if row is None:
             raise not_found("content")
@@ -178,22 +184,27 @@ class ContentService:
         download_url: str | None = None
 
         if isinstance(image_path, str) and signing.is_valid_storage_path(image_path):
-            signed = await signing.signed_urls(
-                self._settings,
-                GENERATED_IMAGES_BUCKET,
-                [image_path],
-                expires_in=CONTENT_SIGNED_URL_TTL_S,
-            )
-            if image_path in signed:
-                image_url = signed[image_path][0]
-                download_name = f"marketly-{row['platform']}-{created_at:%Y-%m-%d}.png"
-                download_url, _ = await signing.signed_url(
+            try:
+                signed = await signing.signed_urls(
                     self._settings,
                     GENERATED_IMAGES_BUCKET,
-                    image_path,
+                    [image_path],
                     expires_in=CONTENT_SIGNED_URL_TTL_S,
-                    download=download_name,
                 )
+                if image_path in signed:
+                    image_url = signed[image_path][0]
+                    download_name = f"marketly-{row['platform']}-{created_at:%Y-%m-%d}.png"
+                    download_url, _ = await signing.signed_url(
+                        self._settings,
+                        GENERATED_IMAGES_BUCKET,
+                        image_path,
+                        expires_in=CONTENT_SIGNED_URL_TTL_S,
+                        download=download_name,
+                    )
+            except Exception as exc:
+                if require_links:
+                    raise
+                logger.warning("content.detail_signing_failed error=%s", type(exc).__name__)
 
         gen = row.get("generations") or {}
         snapshot_out = _snapshot_to_out(row["brand_kit_snapshot"])
@@ -256,7 +267,10 @@ class ContentService:
                 raise not_found("content")
             platform = Platform(str(existing["platform"]))
             limit = PLATFORMS[platform].caption_hard_limit
-            if len(payload.caption) > limit:
+            # Same rule as generation's fit_caption: what Copy produces must fit the platform.
+            hashtags = [str(tag) for tag in existing.get("hashtags") or []]
+            if utf16_len(payload.caption + hashtag_suffix(hashtags)) > limit:
+                subject = "Caption and hashtags together" if hashtags else "Caption"
                 raise ApiError(
                     status=422,
                     code=VALIDATION_FAILED,
@@ -264,7 +278,8 @@ class ContentService:
                     details={
                         "fields": {
                             "caption": (
-                                f"Caption must be at most {limit} characters for {platform.value}."
+                                f"{subject} must be at most {limit} characters "
+                                f"for {platform.value}."
                             )
                         }
                     },
@@ -279,14 +294,14 @@ class ContentService:
 
         if updated is None:
             raise not_found("content")
-        return await self.get_detail(content_id)
+        # The change is already saved, so a Storage outage must not report it as failed.
+        return await self._detail(content_id, require_links=False)
 
     async def delete(self, content_id: UUID) -> None:
-        """Delete a content item (404 if missing) and drain queued image removals."""
+        """Delete a content item (404 if missing); its image is queued for removal."""
         deleted = await self._repo.delete(content_id)
         if not deleted:
             raise not_found("content")
-        await self.drain_cleanup()
 
 
 def get_content_service(
@@ -297,3 +312,30 @@ def get_content_service(
     """Resolve ``ContentService`` scoped to the authenticated caller."""
     settings: Settings = request.app.state.settings
     return ContentService(ContentRepo(db, user.id), settings, UserGeneratedStorage(db))
+
+
+def get_image_cleanup(
+    request: Request,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+) -> Callable[[], Awaitable[None]]:
+    """Return a task that drains the caller's queued image removals after the response.
+
+    It opens its own ``UserDb`` because the request's one belongs to the request.
+    """
+    settings: Settings = request.app.state.settings
+
+    async def cleanup() -> None:
+        db = user_db_for(user.id, user.access_token, settings)
+        try:
+            async with asyncio.timeout(IMAGE_CLEANUP_TIMEOUT_S):
+                service = ContentService(
+                    ContentRepo(db, user.id), settings, UserGeneratedStorage(db)
+                )
+                await service.drain_cleanup()
+        except TimeoutError:
+            # Whatever is left stays queued for the next list or delete.
+            logger.warning("content.image_cleanup_pending error=TimeoutError")
+        finally:
+            await db.aclose()
+
+    return cleanup

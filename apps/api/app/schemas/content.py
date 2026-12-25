@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import Query
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.errors import VALIDATION_FAILED, ApiError
 from app.schemas.brand_kits import ColorEntry, Fonts, LogoKind, Platform
@@ -114,14 +114,19 @@ class ContentPatch(BaseModel):
         description="Explicit favorite flag value.",
     )
 
+    # A field validator, so the error names ``caption`` and the editor can show it there.
+    @field_validator("caption")
+    @classmethod
+    def _trim_caption(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        trimmed = value.strip()
+        if not trimmed:
+            raise ValueError("Caption cannot be blank.")
+        return trimmed
+
     @model_validator(mode="after")
     def _validate_single_action(self) -> ContentPatch:
-        if self.caption is not None:
-            trimmed = self.caption.strip()
-            if not trimmed:
-                raise ValueError("Caption cannot be blank.")
-            self.caption = trimmed
-
         actions = (
             int(self.caption is not None)
             + int(self.revert_caption)
