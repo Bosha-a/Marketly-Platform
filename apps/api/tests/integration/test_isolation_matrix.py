@@ -44,6 +44,7 @@ async def test_isolation_matrix_across_all_id_endpoints_fr_014_qa_r2_adm_ac1(
             # A valid, non-empty update, so the PATCH reaches the ownership check (404).
             body_overrides={
                 "PATCH /api/v1/brand-kits/{brand_kit_id}": {"name": "Matrix Rename"},
+                "PATCH /api/v1/content/{content_id}": {"is_favorite": True},
             },
         )
 
@@ -55,6 +56,13 @@ async def test_isolation_matrix_across_all_id_endpoints_fr_014_qa_r2_adm_ac1(
             print("Not yet implemented stubs:", ", ".join(result.not_implemented))
 
         assert result.failed == [], "Isolation matrix failures:\n" + "\n".join(result.failed)
+
+        list_b = await api.get(
+            "/api/v1/content",
+            headers={"Authorization": f"Bearer {user_b.token}"},
+        )
+        assert list_b.status_code == 200
+        assert list_b.json() == {"items": [], "next_cursor": None}
 
         after = await snapshot(user_a.id, SecretStr(user_a.token), integration_settings)
         assert after == before

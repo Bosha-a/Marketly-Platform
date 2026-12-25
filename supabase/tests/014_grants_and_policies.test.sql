@@ -50,14 +50,25 @@ select ok(
 select is(
   (
     select count(*)::int
-    from unnest(array['brand_kits', 'brand_assets', 'generations', 'content_items']) as t(name)
+    from unnest(array['brand_kits', 'brand_assets', 'generations']) as t(name)
     where has_table_privilege('authenticated', 'public.' || t.name, 'SELECT')
       and has_table_privilege('authenticated', 'public.' || t.name, 'INSERT')
       and has_table_privilege('authenticated', 'public.' || t.name, 'UPDATE')
       and has_table_privilege('authenticated', 'public.' || t.name, 'DELETE')
+  )
+  + (
+    select case
+      when has_table_privilege('authenticated', 'public.content_items', 'SELECT')
+        and has_table_privilege('authenticated', 'public.content_items', 'INSERT')
+        and has_table_privilege('authenticated', 'public.content_items', 'DELETE')
+        and not has_table_privilege('authenticated', 'public.content_items', 'UPDATE')
+        and has_column_privilege('authenticated', 'public.content_items', 'caption', 'UPDATE')
+        and has_column_privilege('authenticated', 'public.content_items', 'is_favorite', 'UPDATE')
+      then 1 else 0
+    end
   ),
   4,
-  'authenticated has SELECT, INSERT, UPDATE, DELETE on all four user tables'
+  'authenticated has SELECT, INSERT, UPDATE (column-scoped on content_items), DELETE on all four user tables'
 );
 
 -- 5. every public table has relrowsecurity = true

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import builtins
 import logging
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, NoReturn, cast
 from uuid import UUID
 
@@ -17,6 +17,7 @@ from app.errors import (
     VALIDATION_FAILED,
     ApiError,
 )
+from app.repositories.pagination import keyset_or_filter
 
 logger = logging.getLogger(__name__)
 
@@ -71,13 +72,7 @@ class BrandKitRepo:
         """List kits newest first, fetching ``limit + 1`` rows for cursor detection."""
         query = self._db.table("brand_kits").select("*")
         if after is not None:
-            cursor_ts, cursor_id = after
-            ts_str = cursor_ts.astimezone(UTC).isoformat().replace("+00:00", "Z")
-            # PostgREST reserves `,.:()` inside logic trees; timestamps contain `.` and `:`,
-            # so values are double-quoted.
-            query = query.or_(
-                f'created_at.lt."{ts_str}",and(created_at.eq."{ts_str}",id.lt."{cursor_id}")'
-            )
+            query = query.or_(keyset_or_filter(after))
 
         resp = await (
             query.order("created_at", desc=True).order("id", desc=True).limit(limit + 1).execute()

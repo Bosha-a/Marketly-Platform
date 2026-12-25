@@ -103,7 +103,7 @@ async def test_content_detail_signed_url_200_then_expired_and_isolation(
 
     assert detail["image_url"]
     assert detail["download_url"]
-    assert "download=facebook-" in detail["download_url"]
+    assert "download=marketly-facebook-" in detail["download_url"]
     assert ".png" in detail["download_url"]
 
     async with httpx.AsyncClient(timeout=10.0) as dl:

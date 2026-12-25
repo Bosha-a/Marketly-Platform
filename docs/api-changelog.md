@@ -59,3 +59,9 @@ CI enforces that any pull request modifying `packages/api-client/openapi.json` a
 - **changed**: generated images are now exactly the platform size (Instagram 1080 × 1350, Facebook 1080 × 1080, LinkedIn 1200 × 627), so `image_width` and `image_height` on content items always equal those values when an image exists. No schema change.
 - **changed**: `POST /api/v1/generations` now enforces idempotency (`Idempotency-Key` persisted for 24 hours; replays return `202` with `Idempotent-Replayed: true`, exposed in CORS `expose_headers`; reusing a key with a different body returns `409 idempotency.key_reused`) and atomic per-user rate limits (`429 rate_limited.per_minute` above 10 starts in 60 s and `429 rate_limited.concurrent` above 3 active jobs, both with `Retry-After` and `details.retry_after_s`).
 - **added**: error code `generation.interrupted` stored on `generations.error` (returned by `GET /api/v1/generations/{generation_id}`) when the `pg_cron` sweeper marks an orphaned `queued`/`running` generation as `failed` after 5 minutes.
+
+## 2026-12-15
+
+- **changed**: Content Library endpoints implemented (`GET /api/v1/content`, `PATCH /api/v1/content/{content_id}`, `DELETE /api/v1/content/{content_id}`) and their `501` stub responses removed (feature 013).
+- **changed**: `GET /api/v1/content/{content_id}` `download_url` now signs downloads as `marketly-<platform>-<YYYY-MM-DD>.png` (UTC date of `created_at`) instead of `<platform>-<YYYYmmdd-HHMM>.png`.
+- **changed**: `PATCH /api/v1/content/{content_id}` (`ContentPatch`) enforces exactly one action per request (`caption`, `revert_caption: true`, or `is_favorite`), trims captions, and validates them against platform character limits (`422 validation.failed`). The schema also caps `caption` at 63,206 characters (`maxLength`, the largest platform limit), so oversized bodies are refused before any lookup; `GET /api/v1/content` enforces `created_from < created_to` (`422 validation.failed`).

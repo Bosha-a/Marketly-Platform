@@ -6,8 +6,9 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
 
+from app.errors import VALIDATION_FAILED, ApiError
 from app.schemas.brand_kits import ColorEntry, Fonts, LogoKind, Platform
 from app.schemas.common import UtcDateTime
 from app.schemas.credentials import Provider
@@ -72,12 +73,49 @@ class ContentItemOut(BaseModel):
     logo_overlay: LogoOverlay | None = None
 
 
-class ContentPatch(BaseModel):
-    """Partial update payload for editing or favoriting a content item."""
+CAPTION_MAX_LENGTH = 63206
 
-    caption: str | None = None
-    revert_caption: bool = False
-    is_favorite: bool | None = None
+
+class ContentPatch(BaseModel):
+    """Partial update payload for editing or favoriting a content item.
+
+    Exactly one action must be provided per request: a non-blank ``caption``
+    (bounded by the item's platform hard limit), ``revert_caption=true``, or an
+    explicit ``is_favorite`` boolean.
+    """
+
+    # The per-platform limit needs the item, so the service checks it. This bound is the largest
+    # platform limit (Facebook), so oversized bodies are refused before any database work.
+    caption: str | None = Field(
+        default=None,
+        max_length=CAPTION_MAX_LENGTH,
+        description="Updated caption text (trimmed; 1 to platform character limit).",
+    )
+    revert_caption: bool = Field(
+        default=False,
+        description="When true, restores caption to original_caption.",
+    )
+    is_favorite: bool | None = Field(
+        default=None,
+        description="Explicit favorite flag value.",
+    )
+
+    @model_validator(mode="after")
+    def _validate_single_action(self) -> ContentPatch:
+        if self.caption is not None:
+            trimmed = self.caption.strip()
+            if not trimmed:
+                raise ValueError("Caption cannot be blank.")
+            self.caption = trimmed
+
+        actions = (
+            int(self.caption is not None)
+            + int(self.revert_caption)
+            + int(self.is_favorite is not None)
+        )
+        if actions != 1:
+            raise ValueError("Provide exactly one of caption, revert_caption=true, or is_favorite.")
+        return self
 
 
 class RegenerateRequest(BaseModel):
@@ -103,6 +141,18 @@ class ContentFilters:
         created_to: Annotated[UtcDateTime | None, Query()] = None,
         q: Annotated[str | None, Query(min_length=2, max_length=200)] = None,
     ) -> None:
+        if created_from is not None and created_to is not None and created_from >= created_to:
+            raise ApiError(
+                status=422,
+                code=VALIDATION_FAILED,
+                message="Some fields are invalid.",
+                details={
+                    "fields": {
+                        "created_from": "created_from must be earlier than created_to.",
+                        "created_to": "created_to must be later than created_from.",
+                    }
+                },
+            )
         self.platform = platform
         self.brand_kit_id = brand_kit_id
         self.favorite = favorite

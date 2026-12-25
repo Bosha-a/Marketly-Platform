@@ -432,17 +432,19 @@
         "type": "object"
       },
       "ContentPatch": {
-        "description": "Partial update payload for editing or favoriting a content item.",
+        "description": "Partial update payload for editing or favoriting a content item.\n\nExactly one action must be provided per request: a non-blank ``caption``\n(bounded by the item's platform hard limit), ``revert_caption=true``, or an\nexplicit ``is_favorite`` boolean.",
         "properties": {
           "caption": {
             "anyOf": [
               {
+                "maxLength": 63206,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
+            "description": "Updated caption text (trimmed; 1 to platform character limit).",
             "title": "Caption"
           },
           "is_favorite": {
@@ -454,10 +456,12 @@
                 "type": "null"
               }
             ],
+            "description": "Explicit favorite flag value.",
             "title": "Is Favorite"
           },
           "revert_caption": {
             "default": false,
+            "description": "When true, restores caption to original_caption.",
             "title": "Revert Caption",
             "type": "boolean"
           }
@@ -2102,16 +2106,6 @@
               }
             },
             "description": "Internal server error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "Not implemented"
           }
         },
         "security": [
@@ -2184,16 +2178,6 @@
               }
             },
             "description": "Internal server error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "Not implemented"
           }
         },
         "security": [
@@ -2368,16 +2352,6 @@
               }
             },
             "description": "Internal server error"
-          },
-          "501": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "Not implemented"
           }
         },
         "security": [

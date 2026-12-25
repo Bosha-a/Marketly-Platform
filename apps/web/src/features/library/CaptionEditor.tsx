@@ -1,0 +1,78 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import type { Platform } from "./useLibrary";
+
+export interface CaptionEditorProps {
+  caption: string;
+  originalCaption: string;
+  platform: Platform;
+  isSaving: boolean;
+  fieldError?: string | null;
+  onSave: (caption: string) => Promise<void> | void;
+  onRevert: () => Promise<void> | void;
+}
+
+export function CaptionEditor({
+  caption,
+  originalCaption,
+  platform,
+  isSaving,
+  fieldError,
+  onSave,
+  onRevert,
+}: CaptionEditorProps) {
+  const [draft, setDraft] = useState(caption);
+
+  useEffect(() => {
+    setDraft(caption);
+  }, [caption]);
+
+  const canRevert = caption !== originalCaption;
+
+  return (
+    <form
+      aria-label={`Edit ${platform} post`}
+      onSubmit={(e) => {
+        e.preventDefault();
+        void onSave(draft);
+      }}
+    >
+      <div>
+        <label htmlFor="library-caption-editor">Caption</label>
+        <textarea
+          id="library-caption-editor"
+          dir="auto"
+          rows={6}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          disabled={isSaving}
+          aria-invalid={Boolean(fieldError)}
+          aria-describedby={fieldError ? "library-caption-error" : undefined}
+        />
+      </div>
+
+      {fieldError && (
+        <p id="library-caption-error" role="alert">
+          {fieldError}
+        </p>
+      )}
+
+      <div>
+        <button type="submit" disabled={isSaving}>
+          {isSaving ? "Saving…" : "Save caption"}
+        </button>
+
+        {canRevert && (
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={() => void onRevert()}
+          >
+            Revert to original
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}
