@@ -12,7 +12,7 @@ import type { ApiError, components } from "@marketly/api-client";
 
 import { api } from "@/lib/api";
 import { previewOf } from "./display";
-import { type ContentPage, contentKeys } from "./useLibrary";
+import { type ContentPage, contentKeys, SIGNED_URL_REFRESH_MS } from "./useLibrary";
 
 export type ContentItemOut = components["schemas"]["ContentItemOut"];
 export type ContentPatch = components["schemas"]["ContentPatch"];
@@ -72,13 +72,25 @@ function updateItemAcrossListCaches(
   );
 }
 
-/** Write a server response into the detail cache and every list that shows the item. */
-function applyServerItem(queryClient: QueryClient, updated: ContentItemOut) {
-  queryClient.setQueryData(contentKeys.detail(updated.id), updated);
+/**
+ * Write a saved caption into the detail cache and every list that shows the item. The favorite
+ * flag stays as cached: a click made while the caption was saving is newer than this response.
+ */
+function applySavedCaption(queryClient: QueryClient, updated: ContentItemOut) {
+  queryClient.setQueryData<ContentItemOut | null>(contentKeys.detail(updated.id), (old) =>
+    old
+      ? {
+          ...updated,
+          is_favorite: old.is_favorite,
+          // The API leaves the links out when it can't sign them; the current ones still work.
+          image_url: updated.image_url ?? old.image_url,
+          download_url: updated.download_url ?? old.download_url,
+        }
+      : updated,
+  );
   updateItemAcrossListCaches(queryClient, updated.id, (item) => ({
     ...item,
     caption_preview: previewOf(updated.caption),
-    is_favorite: updated.is_favorite,
   }));
 }
 
@@ -100,12 +112,15 @@ export function useContentItem(contentId: string, options: UseContentItemOptions
   const apiClient = options.client ?? (api as unknown as ContentItemApiClient);
   const queryClient = useQueryClient();
   const [favoriteErrors, setFavoriteErrors] = useState<Record<string, string>>({});
+  // Mutations that share a scope run one at a time, so the server applies changes in click order.
+  const scope = { id: `content-${contentId}` };
 
   // `null` means the item is gone or belongs to someone else; the API never says which
   // (LIB-AC6). It's a result, not an error, so it isn't retried and doesn't show "Retry".
   const query = useQuery<ContentItemOut | null, Error>({
     queryKey: contentKeys.detail(contentId),
     enabled: Boolean(contentId),
+    refetchInterval: SIGNED_URL_REFRESH_MS,
     queryFn: async () => {
       const res = await apiClient.GET("/api/v1/content/{content_id}", {
         params: { path: { content_id: contentId } },
@@ -121,6 +136,7 @@ export function useContentItem(contentId: string, options: UseContentItemOptions
   });
 
   const patchMutation = useMutation<ContentItemOut, ContentPatchError, ContentPatch>({
+    scope,
     mutationFn: async (body) => {
       const res = await apiClient.PATCH("/api/v1/content/{content_id}", {
         params: { path: { content_id: contentId } },
@@ -133,7 +149,11 @@ export function useContentItem(contentId: string, options: UseContentItemOptions
       }
       return res.data;
     },
-    onSuccess: (updated) => applyServerItem(queryClient, updated),
+    onSuccess: async (updated) => {
+      // A refetch that started before the save would put the old caption back.
+      await queryClient.cancelQueries({ queryKey: contentKeys.detail(updated.id), exact: true });
+      applySavedCaption(queryClient, updated);
+    },
   });
 
   const favoriteMutation = useMutation<
@@ -141,6 +161,7 @@ export function useContentItem(contentId: string, options: UseContentItemOptions
     Error,
     { targetId: string; isFavorite: boolean }
   >({
+    scope,
     mutationFn: async ({ targetId, isFavorite }) => {
       const res = await apiClient.PATCH("/api/v1/content/{content_id}", {
         params: { path: { content_id: targetId } },
@@ -170,7 +191,9 @@ export function useContentItem(contentId: string, options: UseContentItemOptions
       setFavoriteEverywhere(queryClient, targetId, !isFavorite);
       setFavoriteErrors((prev) => ({ ...prev, [targetId]: err.message }));
     },
-    onSuccess: (updated) => applyServerItem(queryClient, updated),
+    // Only the flag: the rest of this response may be older than what is on screen.
+    onSuccess: (updated, { targetId }) =>
+      setFavoriteEverywhere(queryClient, targetId, updated.is_favorite),
   });
 
   const deleteMutation = useMutation<void, Error, string>({
@@ -183,9 +206,18 @@ export function useContentItem(contentId: string, options: UseContentItemOptions
         throw new Error(res.error.error.message ?? "Could not delete post.");
       }
     },
-    onSuccess: (_data, targetId) => {
-      queryClient.removeQueries({ queryKey: contentKeys.detail(targetId), exact: true });
+    onSuccess: async (_data, targetId) => {
+      // A list request already running may have read the post before the delete. Drop its answer
+      // and, only in that case, ask again.
+      const listsLoading = queryClient.isFetching({ queryKey: contentKeys.lists() }) > 0;
+      await queryClient.cancelQueries({ queryKey: contentKeys.lists() });
+      await queryClient.cancelQueries({ queryKey: contentKeys.detail(targetId), exact: true });
+      // `null` rather than removing the query: an open detail page would fetch the post again.
+      queryClient.setQueryData(contentKeys.detail(targetId), null);
       updateItemAcrossListCaches(queryClient, targetId, () => null);
+      if (listsLoading) {
+        void queryClient.invalidateQueries({ queryKey: contentKeys.lists() });
+      }
     },
   });
 
@@ -193,7 +225,11 @@ export function useContentItem(contentId: string, options: UseContentItemOptions
     item: query.data ?? undefined,
     isLoading: query.isLoading,
     isNotFound: query.data === null,
-    isError: query.isError,
+    // The user deleted this post here, as opposed to opening one that is already gone.
+    isDeleted:
+      query.data === null && deleteMutation.variables === contentId && !deleteMutation.isError,
+    // A failed background refetch keeps the post, and any unsaved caption, on screen.
+    isError: query.isError && !query.data,
     error: query.error,
     refetch: query.refetch,
     patchItem: patchMutation.mutateAsync,

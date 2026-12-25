@@ -6,10 +6,11 @@ other users, and must never raise ``ApiError(403, ...)``.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Response
 
 from app.errors import NOT_IMPLEMENTED, ApiError
 from app.schemas.common import Page, PageParams, error_responses, idempotency_key
@@ -21,7 +22,7 @@ from app.schemas.content import (
     RegenerateRequest,
 )
 from app.schemas.generations import GenerationOut
-from app.services.content import ContentService, get_content_service
+from app.services.content import ContentService, get_content_service, get_image_cleanup
 
 router = APIRouter(prefix="/api/v1/content", tags=["content"])
 
@@ -35,9 +36,13 @@ async def list_content(
     params: Annotated[PageParams, Depends()],
     filters: Annotated[ContentFilters, Depends()],
     service: Annotated[ContentService, Depends(get_content_service)],
+    image_cleanup: Annotated[Callable[[], Awaitable[None]], Depends(get_image_cleanup)],
+    background: BackgroundTasks,
 ) -> Page[ContentListItem]:
     """List saved content items with cursor pagination and filters."""
-    return await service.list(filters, params)
+    page = await service.list(filters, params)
+    background.add_task(image_cleanup)
+    return page
 
 
 @router.get(
@@ -76,9 +81,12 @@ async def patch_content_item(
 async def delete_content_item(
     content_id: UUID,
     service: Annotated[ContentService, Depends(get_content_service)],
+    image_cleanup: Annotated[Callable[[], Awaitable[None]], Depends(get_image_cleanup)],
+    background: BackgroundTasks,
 ) -> None:
     """Delete a content item."""
     await service.delete(content_id)
+    background.add_task(image_cleanup)
 
 
 @router.post(
