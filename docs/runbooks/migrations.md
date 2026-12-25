@@ -9,6 +9,7 @@ All schema, grant, and RLS policy changes in Marketly El Posts follow strict for
    - Manual schema edits in staging or production dashboards are strictly forbidden.
 2. **Immutable history**:
    - Once a migration file is merged to `main`, it MUST NEVER be modified, renamed, or deleted.
+   - One-time exception (2026-12-25): `20261212003000` and `20261212006000` gained `begin;`/`commit;`, because their `LOCK TABLE` stopped new databases from being set up and no later migration could repair that. `APPROVED_REWRITES` in `scripts/ci/check_migrations.py` allows only that exact content.
 3. **Naming and chronological order**:
    - Every migration filename MUST match `^\d{14}_[a-z0-9_]+\.sql$` and sort strictly after the newest migration already on the base branch.
 4. **Expand, then contract**:

@@ -69,6 +69,42 @@ def test_modifying_existing_migration_fails(tmp_path: Path) -> None:
     assert "immutable-history" in res.stdout or "immutable" in res.stdout.lower()
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "20261212003000_brand_assets_api_only_writes.sql",
+        "20261212006000_generation_safeguards.sql",
+    ],
+)
+def test_approved_rewrite_passes_only_with_its_exact_content(tmp_path: Path, name: str) -> None:
+    source = Path(__file__).resolve().parents[3] / "supabase" / "migrations" / name
+    approved = source.read_bytes().replace(b"\r\n", b"\n")
+    repo = _init_repo(tmp_path)
+    target = repo / "supabase" / "migrations" / name
+    _git(repo, "checkout", "main")
+    target.write_bytes(b"select 1;\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "original migration")
+    _git(repo, "checkout", "-B", "feat")
+
+    target.write_bytes(approved)
+    _git(repo, "commit", "-am", "approved rewrite")
+    res = _run_check(repo)
+    assert res.returncode == 0, res.stdout + res.stderr
+
+    target.write_bytes(approved + b"-- one more edit\n")
+    _git(repo, "commit", "-am", "further edit")
+    res = _run_check(repo)
+    assert res.returncode == 1
+    assert "immutable-history" in res.stdout
+
+    target.unlink()
+    _git(repo, "commit", "-am", "delete")
+    res = _run_check(repo)
+    assert res.returncode == 1
+    assert "immutable-history" in res.stdout
+
+
 def test_bad_filename_and_older_timestamp_fail(tmp_path: Path) -> None:
     repo = _init_repo(tmp_path)
     (repo / "supabase" / "migrations" / "bad-name.sql").write_text(
