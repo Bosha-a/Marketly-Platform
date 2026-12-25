@@ -1,2 +1,14 @@
 # Time-limited high/critical dependency audit exceptions (validated against .github/audit-exceptions.schema.json).
-exceptions: []
+exceptions:
+  - id: CVE-2026-137940
+    package: pillow
+    ecosystem: pip
+    reason: >-
+      ImageMath integer divide and modulo can crash the process on a crafted image. No fixed
+      Pillow release exists yet (13.0.0 is the latest).
+    mitigation: >-
+      The app never uses ImageMath; it only opens, resizes, composites and re-encodes images.
+      Upgrade Pillow and remove this entry as soon as a fixed version is released.
+    added: "2026-12-25"
+    expires: "2027-01-24"
+    added_by: Bosha-a
