@@ -113,7 +113,7 @@ describe("useRegenerate", () => {
     });
     expect(result.current.newContentId).toBe("item-new-1");
     expect(onSucceeded).toHaveBeenCalledTimes(1);
-    expect(onSucceeded).toHaveBeenCalledWith("item-new-1");
+    expect(onSucceeded).toHaveBeenCalledWith("item-new-1", "succeeded");
 
     // Reset (next dialog open) generates a fresh key.
     act(() => {
@@ -217,5 +217,26 @@ describe("useRegenerate", () => {
     expect(returned).toBeNull();
     expect(result.current.submitError?.code).toBe("network.unreachable");
     expect(result.current.isSubmitting).toBe(false);
+  });
+
+  it("keeps the key for an identical retry and makes a new one when the request changes", async () => {
+    const postMock = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    const client: RegenerateApiClient = {
+      POST: postMock as unknown as RegenerateApiClient["POST"],
+      GET: vi.fn() as unknown as RegenerateApiClient["GET"],
+    };
+    const { result } = renderHook(() => useRegenerate("item-src-1", { client }), {
+      wrapper: createWrapper(),
+    });
+
+    for (const body of [REQ_BODY, { ...REQ_BODY }, { ...REQ_BODY, text_model: "other-model" }]) {
+      await act(async () => {
+        await result.current.submit(body);
+      });
+    }
+
+    const keys = postMock.mock.calls.map((call) => call[1].headers["Idempotency-Key"]);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
   });
 });

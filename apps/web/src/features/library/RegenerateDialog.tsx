@@ -42,7 +42,7 @@ export interface RegenerateDialogProps {
   setupError?: string | null;
   client?: RegenerateApiClient;
   onCancel: () => void;
-  onSuccess: (newContentId: string) => void;
+  onSuccess: (newContentId: string, status: "succeeded" | "partially_succeeded") => void;
 }
 
 export function RegenerateDialog({
@@ -132,6 +132,13 @@ export function RegenerateDialog({
   const output: "caption" | "caption_and_image" =
     effectiveScope === "caption" ? "caption" : "caption_and_image";
   const selectedKit = brandKits.find((kit) => kit.id === brandKitId) ?? null;
+  // The kit may have lost the original logo since. Checked on every render, because the kits can
+  // load after the dialog opens.
+  const overlayLogoGone =
+    logoOverlay !== null &&
+    selectedKit !== null &&
+    !selectedKit.logos.some((logo) => logo.kind === logoOverlay.logo);
+  const effectiveOverlay = overlayLogoGone ? null : logoOverlay;
 
   const providerValid = Boolean(
     provider && credentials.some((c) => c.provider === provider && c.status === "valid"),
@@ -186,7 +193,7 @@ export function RegenerateDialog({
       provider,
       text_model: textModel,
       image_model: effectiveScope === "caption" ? null : imageModel,
-      logo_overlay: effectiveScope === "caption" ? null : logoOverlay,
+      logo_overlay: effectiveScope === "caption" ? null : effectiveOverlay,
     });
   }
 
@@ -242,11 +249,11 @@ export function RegenerateDialog({
                 <dd>{provider ? PROVIDER_LABELS[provider] : ""}</dd>
                 <dt>Image model</dt>
                 <dd>{imageModel}</dd>
-                {logoOverlay && (
+                {effectiveOverlay && (
                   <>
                     <dt>Logo overlay</dt>
                     <dd>
-                      {logoOverlay.logo} ({logoOverlay.position})
+                      {effectiveOverlay.logo} ({effectiveOverlay.position})
                     </dd>
                   </>
                 )}
@@ -323,10 +330,15 @@ export function RegenerateDialog({
               <LogoOverlayPicker
                 brandKit={selectedKit}
                 output={output}
-                value={logoOverlay}
+                value={effectiveOverlay}
                 onChange={setLogoOverlay}
                 error={overlayError}
               />
+              {overlayLogoGone && output === "caption_and_image" && (
+                <p role="status">
+                  The original logo is no longer in this Brand Kit, so no logo will be added.
+                </p>
+              )}
 
               <section aria-label="Confirmation summary">
                 <h3>Summary</h3>
@@ -345,8 +357,8 @@ export function RegenerateDialog({
                       <dd>{imageModel || "None selected"}</dd>
                       <dt>Logo overlay</dt>
                       <dd>
-                        {logoOverlay
-                          ? `${logoOverlay.logo} (${logoOverlay.position})`
+                        {effectiveOverlay
+                          ? `${effectiveOverlay.logo} (${effectiveOverlay.position})`
                           : "None"}
                       </dd>
                     </>

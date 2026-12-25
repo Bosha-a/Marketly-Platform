@@ -51,6 +51,17 @@ class ContentRepo:
         )
         return cast(builtins.list[dict[str, Any]], resp.data)
 
+    async def logo_overlay_of(self, generation_id: UUID) -> dict[str, Any] | None:
+        """Return the logo overlay ``generation_id`` used, or None if it had none."""
+        resp = await (
+            self._db.table("generations")
+            .select("logo_overlay")
+            .eq("id", str(generation_id))
+            .execute()
+        )
+        rows = cast(builtins.list[dict[str, Any]], resp.data)
+        return cast(dict[str, Any] | None, rows[0]["logo_overlay"]) if rows else None
+
     async def list(
         self,
         filters: ContentFilters,

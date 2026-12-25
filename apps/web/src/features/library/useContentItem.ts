@@ -114,6 +114,9 @@ export function useContentItem(contentId: string, options: UseContentItemOptions
   const [favoriteErrors, setFavoriteErrors] = useState<Record<string, string>>({});
   // Mutations that share a scope run one at a time, so the server applies changes in click order.
   const scope = { id: `content-${contentId}` };
+  // When the user opens another version, a new key makes React Query start fresh instead of
+  // moving a save that is still waiting, or an old error, to the new post.
+  const mutationKey = ["content-mutation", contentId];
 
   // `null` means the item is gone or belongs to someone else; the API never says which
   // (LIB-AC6). It's a result, not an error, so it isn't retried and doesn't show "Retry".
@@ -136,6 +139,7 @@ export function useContentItem(contentId: string, options: UseContentItemOptions
   });
 
   const patchMutation = useMutation<ContentItemOut, ContentPatchError, ContentPatch>({
+    mutationKey,
     scope,
     mutationFn: async (body) => {
       const res = await apiClient.PATCH("/api/v1/content/{content_id}", {
@@ -161,6 +165,7 @@ export function useContentItem(contentId: string, options: UseContentItemOptions
     Error,
     { targetId: string; isFavorite: boolean }
   >({
+    mutationKey,
     scope,
     mutationFn: async ({ targetId, isFavorite }) => {
       const res = await apiClient.PATCH("/api/v1/content/{content_id}", {
@@ -197,6 +202,7 @@ export function useContentItem(contentId: string, options: UseContentItemOptions
   });
 
   const deleteMutation = useMutation<void, Error, string>({
+    mutationKey,
     mutationFn: async (targetId) => {
       const res = await apiClient.DELETE("/api/v1/content/{content_id}", {
         params: { path: { content_id: targetId } },

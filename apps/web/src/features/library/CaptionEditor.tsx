@@ -11,6 +11,8 @@ export interface CaptionEditorProps {
   fieldError?: string | null;
   onSave: (caption: string) => Promise<void> | void;
   onRevert: () => Promise<void> | void;
+  /** Reports whether the text differs from the saved caption. */
+  onDirtyChange?: (isDirty: boolean) => void;
 }
 
 export function CaptionEditor({
@@ -21,12 +23,18 @@ export function CaptionEditor({
   fieldError,
   onSave,
   onRevert,
+  onDirtyChange,
 }: CaptionEditorProps) {
   const [draft, setDraft] = useState(caption);
 
   useEffect(() => {
     setDraft(caption);
   }, [caption]);
+
+  const isDirty = draft !== caption;
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
 
   const canRevert = caption !== originalCaption;
 

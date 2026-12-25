@@ -75,6 +75,9 @@ CI enforces that any pull request modifying `packages/api-client/openapi.json` a
 
 ## 2026-12-25
 
+- **changed**: a caption-only regeneration keeps the `image_model` of the image it reuses, and `GET /api/v1/content/{content_id}` reports that image's `logo_overlay` (also in `regeneration`), instead of `null` for both.
+- **changed**: `POST /api/v1/content/{content_id}/regenerate` with `scope: "image"` saves the source's caption as it is when the image is ready, so edits made meanwhile are kept.
+- **changed**: `POST /api/v1/content/{content_id}/regenerate` returns `404 content.not_found`, instead of `500`, when the source is deleted while the request is being admitted.
 - **changed**: `PATCH /api/v1/content/{content_id}` counts the caption plus its hashtags, in UTF-16 units, against the platform limit, as generation does. An edit that fits only without its hashtags now returns `422 validation.failed` with `details.fields.caption`.
 - **changed**: a blank caption in `PATCH /api/v1/content/{content_id}` is reported under `details.fields.caption` instead of `details.fields.body`.
 - **changed**: `PATCH /api/v1/content/{content_id}` returns `200` with `image_url` and `download_url` set to `null` when the change is saved but the image links can't be signed, instead of `500`.

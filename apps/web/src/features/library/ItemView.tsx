@@ -75,6 +75,8 @@ export function ItemView({
     "caption" | "image" | "both" | undefined
   >(undefined);
   const [regenLockedRetry, setRegenLockedRetry] = useState(false);
+  const [readyVersionId, setReadyVersionId] = useState<string | null>(null);
+  const [captionDirty, setCaptionDirty] = useState(false);
 
   if (isLoading) {
     return <p role="status">Loading post…</p>;
@@ -151,6 +153,7 @@ export function ItemView({
     setCopyState("idle");
     setDeleteDialogOpen(false);
     setRegenOpen(false);
+    setReadyVersionId(null);
     if (onSelectVersion) {
       onSelectVersion(nextId);
     } else {
@@ -199,6 +202,7 @@ export function ItemView({
 
       <CaptionEditor
         key={content.id}
+        onDirtyChange={setCaptionDirty}
         caption={content.caption}
         originalCaption={content.original_caption}
         platform={content.platform}
@@ -276,6 +280,15 @@ export function ItemView({
 
       {favoriteError && <p role="alert">{favoriteError}</p>}
 
+      {readyVersionId && readyVersionId !== content.id && (
+        <p role="status">
+          Your new version is ready.{" "}
+          <button type="button" onClick={() => handleSelectVersion(readyVersionId)}>
+            Open new version
+          </button>
+        </p>
+      )}
+
       <VersionList
         versions={content.versions}
         currentId={content.id}
@@ -295,7 +308,15 @@ export function ItemView({
         setupError={setupError}
         client={regenerateClient}
         onCancel={() => setRegenOpen(false)}
-        onSuccess={(newId) => handleSelectVersion(newId)}
+        onSuccess={(newId, status) => {
+          // Open the new version only if the user is waiting for it, would lose no unsaved
+          // caption, and has no image error to read first.
+          if (regenOpen && !captionDirty && status === "succeeded") {
+            handleSelectVersion(newId);
+          } else {
+            setReadyVersionId(newId);
+          }
+        }}
       />
 
       <DeleteContentDialog

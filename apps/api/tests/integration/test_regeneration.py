@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
+import asyncpg
 import httpx
 import jwt
 import pytest
@@ -562,3 +563,86 @@ async def test_scenarios_6_and_7_version_chain_and_middle_delete(
     first_detail = (await api.get(f"/api/v1/content/{ids[0]}", headers=_auth(user_a.token))).json()
     assert [v["id"] for v in first_detail["versions"]] == [ids[0], ids[2]]
     assert UUID(first_detail["versions"][0]["id"]) == UUID(ids[0])
+
+
+async def test_deleting_the_source_while_its_version_is_saved_does_not_deadlock(
+    integration_settings: Settings,
+    user_a: TestUser,
+) -> None:
+    """The save waits for the delete before locking anything the delete needs."""
+    async with _app_client(integration_settings) as (_app, api):
+        kit_id = await _create_kit(api, user_a.token)
+        kit = (await api.get(f"/api/v1/brand-kits/{kit_id}", headers=_auth(user_a.token))).json()
+    [src] = await seed_regeneration_chain(
+        user_a,
+        1,
+        kit={
+            "id": kit_id,
+            "name": kit["name"],
+            "colors": kit["colors"],
+            "fonts": kit["fonts"],
+            "logo_kinds": [],
+            "_persisted": True,
+        },
+        settings=integration_settings,
+    )
+    src_id = UUID(str(src["id"]))
+    gen_id = uuid4()
+    dsn = str(integration_settings.database_url.get_secret_value())
+    deleter = await asyncpg.connect(dsn)
+    saver = await asyncpg.connect(dsn)
+    save: asyncio.Task[Any] | None = None
+    try:
+        await deleter.execute(
+            """
+            insert into public.generations (
+              id, user_id, brand_kit_id, brand_kit_snapshot, platform, provider, text_model,
+              brief, goal, include_hashtags, output, prompt_version, status,
+              source_content_id, regenerate_scope
+            )
+            select $1, user_id, brand_kit_id, brand_kit_snapshot, platform, provider, text_model,
+              brief, goal, include_hashtags, 'caption', prompt_version, 'queued', $2, 'caption'
+            from public.generations
+            where id = (select generation_id from public.content_items where id = $2)
+            """,
+            gen_id,
+            src_id,
+        )
+        await saver.execute(
+            "select set_config('request.jwt.claims', $1, false)",
+            json.dumps({"sub": str(user_a.id), "role": "authenticated"}),
+        )
+        await saver.execute("set role authenticated")
+
+        # DELETE locks the post first and only then clears the generation's link to it.
+        # Taking the row lock separately holds it between those two steps.
+        tx = deleter.transaction()
+        await tx.start()
+        await deleter.execute("select 1 from public.content_items where id = $1 for update", src_id)
+        save = asyncio.create_task(
+            saver.fetchval(
+                "select public.finish_generation($1, 'succeeded', null, $2::jsonb)",
+                gen_id,
+                json.dumps(
+                    {
+                        "id": str(uuid4()),
+                        "source_content_id": str(src_id),
+                        "caption": "New",
+                        "original_caption": "New",
+                    }
+                ),
+            )
+        )
+        await asyncio.sleep(0.5)
+        assert not save.done()
+        await deleter.execute("delete from public.content_items where id = $1", src_id)
+        await tx.commit()
+
+        # The runner reports this error as content.source_deleted.
+        with pytest.raises(asyncpg.ForeignKeyViolationError):
+            await asyncio.wait_for(save, timeout=10)
+    finally:
+        if save is not None and not save.done():
+            save.cancel()
+        await deleter.close()
+        await saver.close()

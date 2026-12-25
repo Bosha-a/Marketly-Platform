@@ -1,6 +1,7 @@
 -- Content regeneration and version history (feature 014).
 -- Adds regeneration provenance columns on generations, version_group_id + trigger on
--- content_items, and updates start_generation to store and validate the pair.
+-- content_items, updates start_generation to store and validate the pair, and updates
+-- finish_generation to lock the source post first and keep a reused image's model.
 
 begin;
 
@@ -26,6 +27,9 @@ lock table public.content_items in share row exclusive mode;
 alter table public.content_items
   add column version_group_id uuid;
 
+-- The backfill isn't an edit: without this, every post's updated_at would become now().
+alter table public.content_items disable trigger set_updated_at;
+
 with recursive roots as (
   select id, user_id, id as root_id, array[id] as visited
   from public.content_items
@@ -45,6 +49,8 @@ where ci.id = roots.id;
 update public.content_items
 set version_group_id = id
 where version_group_id is null;
+
+alter table public.content_items enable trigger set_updated_at;
 
 alter table public.content_items
   alter column version_group_id set not null;
@@ -336,7 +342,136 @@ $$;
 
 revoke all on function private.generations_guard_transition() from public, anon, authenticated;
 
--- 6. Column grants on public.content_items stay unchanged: authenticated cannot update
+-- 6. Save a job's result (same signature as 010).
+create or replace function public.finish_generation(
+  p_generation_id uuid,
+  p_status text,
+  p_error jsonb default null,
+  p_content jsonb default null
+)
+returns boolean
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_gen public.generations%rowtype;
+  v_hashtags text[];
+  v_source_image_model text;
+begin
+  if v_uid is null then
+    raise exception 'authentication required' using errcode = '42501';
+  end if;
+
+  if p_status not in ('succeeded', 'partially_succeeded', 'failed') then
+    raise exception 'invalid finish status: %', p_status using errcode = '22023';
+  end if;
+
+  if p_status in ('succeeded', 'partially_succeeded') and p_content is null then
+    raise exception 'p_content is required for status %', p_status using errcode = '22023';
+  end if;
+
+  if p_status = 'failed' and p_content is not null then
+    raise exception 'p_content must be null for failed status' using errcode = '22023';
+  end if;
+
+  -- Lock the source post before the generation. Deleting a post locks it first and then clears
+  -- generations.source_content_id; taking the locks the other way round here would deadlock.
+  -- A source that is already gone locks nothing, and the insert below raises 23503.
+  if p_content is not null and p_content->>'source_content_id' is not null then
+    select image_model
+    into v_source_image_model
+    from public.content_items
+    where id = (p_content->>'source_content_id')::uuid
+      and user_id = v_uid
+    for key share;
+  end if;
+
+  select *
+  into v_gen
+  from public.generations
+  where id = p_generation_id
+  for update;
+
+  if not found then
+    return false;
+  end if;
+
+  if v_gen.status in ('succeeded', 'partially_succeeded', 'failed', 'canceled') then
+    return false;
+  end if;
+
+  if p_content is not null then
+    v_hashtags := coalesce(
+      (
+        select pg_catalog.array_agg(elem)
+        from pg_catalog.jsonb_array_elements_text(
+          coalesce(p_content->'hashtags', '[]'::jsonb)
+        ) as elem
+      ),
+      '{}'::text[]
+    );
+
+    insert into public.content_items (
+      id,
+      user_id,
+      generation_id,
+      source_content_id,
+      platform,
+      provider,
+      text_model,
+      image_model,
+      caption,
+      original_caption,
+      hashtags,
+      image_path,
+      image_width,
+      image_height,
+      brand_kit_snapshot,
+      is_favorite
+    )
+    values (
+      coalesce((p_content->>'id')::uuid, pg_catalog.gen_random_uuid()),
+      v_uid,
+      v_gen.id,
+      (p_content->>'source_content_id')::uuid,
+      v_gen.platform,
+      v_gen.provider,
+      v_gen.text_model,
+      -- A caption-only version keeps the source's image, so it keeps that image's model too.
+      case
+        when v_gen.regenerate_scope = 'caption' and p_content->>'image_path' is not null
+          then v_source_image_model
+        else v_gen.image_model
+      end,
+      p_content->>'caption',
+      p_content->>'original_caption',
+      v_hashtags,
+      p_content->>'image_path',
+      (p_content->>'image_width')::integer,
+      (p_content->>'image_height')::integer,
+      v_gen.brand_kit_snapshot,
+      coalesce((p_content->>'is_favorite')::boolean, false)
+    );
+  end if;
+
+  update public.generations
+  set
+    status = p_status,
+    stage = null,
+    error = p_error,
+    finished_at = now()
+  where id = p_generation_id;
+
+  return true;
+end;
+$$;
+
+revoke all on function public.finish_generation(uuid, text, jsonb, jsonb) from public, anon;
+grant execute on function public.finish_generation(uuid, text, jsonb, jsonb) to authenticated;
+
+-- 7. Column grants on public.content_items stay unchanged: authenticated cannot update
 -- version_group_id (42501).
 
 commit;

@@ -41,6 +41,15 @@ def _parse_utc(value: Any) -> datetime:
     return datetime.fromisoformat(str(value).replace("Z", "+00:00")).astimezone(UTC)
 
 
+def _image_generation_id(image_path: Any) -> UUID | None:
+    """The generation that made an image, from its ``{user}/{generation}/{item}.png`` path."""
+    parts = str(image_path or "").split("/")
+    try:
+        return UUID(parts[1]) if len(parts) == 3 else None
+    except ValueError:
+        return None
+
+
 def _snapshot_to_out(snapshot: Mapping[str, Any]) -> BrandKitSnapshot:
     if "logos" in snapshot and isinstance(snapshot["logos"], list):
         logo_kinds = [
@@ -218,6 +227,12 @@ class ContentService:
             }
             for vr in version_rows
         ]
+        # A caption-only version reuses an earlier image, whose overlay its own generation
+        # doesn't know. Generations outlive their posts, so the image's one can always be read.
+        logo_overlay = gen.get("logo_overlay")
+        image_gen_id = _image_generation_id(image_path)
+        if image_gen_id is not None and image_gen_id != UUID(str(row["generation_id"])):
+            logo_overlay = await self._repo.logo_overlay_of(image_gen_id)
         image_retry_available = (
             gen.get("status") == "partially_succeeded"
             and gen.get("output") == "caption_and_image"
@@ -228,8 +243,8 @@ class ContentService:
             "brand_kit_name": snapshot_out.name,
             "provider": gen.get("provider", row["provider"]),
             "text_model": gen.get("text_model", row["text_model"]),
-            "image_model": gen.get("image_model", row.get("image_model")),
-            "logo_overlay": gen.get("logo_overlay"),
+            "image_model": row.get("image_model"),
+            "logo_overlay": logo_overlay,
             "image_retry_available": image_retry_available,
         }
 
@@ -254,7 +269,7 @@ class ContentService:
                 "versions": versions,
                 "created_at": created_at,
                 "updated_at": _parse_utc(row["updated_at"]),
-                "logo_overlay": gen.get("logo_overlay"),
+                "logo_overlay": logo_overlay,
                 "regeneration": regeneration,
             }
         )

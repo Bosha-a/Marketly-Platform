@@ -2,7 +2,7 @@
 begin;
 \ir _support/helpers.psql
 
-select plan(13);
+select plan(15);
 
 select pg_temp.create_user('cv-a@example.test') as user_a \gset
 select pg_temp.create_user('cv-b@example.test') as user_b \gset
@@ -300,6 +300,54 @@ select is_empty(
     )
   $q$,
   'private.content_items_set_version_group is not executable by public, anon, or authenticated'
+);
+
+-- A caption-only version reuses the source's image, so it keeps that image's model.
+select pg_temp.reset_role();
+select gen_random_uuid() as gen_reuse \gset
+select gen_random_uuid() as item_img \gset
+select gen_random_uuid() as item_reuse \gset
+insert into public.content_items (
+  id, user_id, generation_id, platform, provider, text_model, image_model, caption,
+  original_caption, hashtags, image_path, image_width, image_height, brand_kit_snapshot
+)
+values (
+  :'item_img'::uuid, :'user_a'::uuid, :'gen_v1'::uuid, 'instagram', 'gemini', 'fake-text-gemini',
+  'image-model-x', 'With image', 'With image', '{}',
+  :'user_a' || '/' || :'gen_v1' || '/reused.png', 1080, 1350, '{"id":"k","name":"Kit"}'::jsonb
+);
+select pg_temp.authenticate_as(:'user_a'::uuid);
+insert into public.generations (
+  id, user_id, brand_kit_id, brand_kit_snapshot, platform, provider, text_model, image_model,
+  brief, goal, include_hashtags, output, prompt_version, status, source_content_id, regenerate_scope
+)
+values (
+  :'gen_reuse'::uuid, :'user_a'::uuid, :'kit_a'::uuid, '{"id":"k","name":"Kit"}'::jsonb,
+  'instagram', 'gemini', 'fake-text-gemini', null, 'Caption only brief.', 'awareness', true,
+  'caption', 'v1', 'queued', :'item_img'::uuid, 'caption'
+);
+select is(
+  public.finish_generation(
+    :'gen_reuse'::uuid,
+    'succeeded',
+    null,
+    jsonb_build_object(
+      'id', :'item_reuse'::uuid,
+      'source_content_id', :'item_img'::uuid,
+      'caption', 'New caption',
+      'original_caption', 'New caption',
+      'image_path', :'user_a' || '/' || :'gen_v1' || '/reused.png',
+      'image_width', 1080,
+      'image_height', 1350
+    )
+  ),
+  true,
+  'finish_generation saves a caption-only version that reuses the image'
+);
+select is(
+  (select image_model from public.content_items where id = :'item_reuse'::uuid),
+  'image-model-x',
+  'a version that reuses an image keeps the model that made it'
 );
 
 select * from finish();

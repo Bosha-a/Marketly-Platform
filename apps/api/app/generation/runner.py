@@ -497,6 +497,16 @@ async def _run_generation_steps(
     if not await repo.mark_running(gen_id, "saving"):
         return
 
+    if regenerate_scope == "image":
+        # The image call can take minutes; keep any caption edit saved in the meantime.
+        source = await repo.source_for(UUID(str(source_content_id_raw)))
+        if source is None:
+            await repo.finish(gen_id, "failed", _source_deleted_error(), None)
+            return
+        caption_text = str(source["caption"])
+        original_caption_text = str(source["original_caption"])
+        hashtags = list(source.get("hashtags") or [])
+
     content_id = uuid4()
     image_path: str | None = None
     image_width: int | None = None

@@ -578,3 +578,38 @@ async def test_list_and_delete_do_not_wait_for_image_cleanup() -> None:
     await service.delete(uuid4())
 
     assert repo.cleanup_reads == 0
+
+
+async def test_reused_image_reports_the_overlay_and_model_that_made_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(content_module.signing, "signed_urls", _storage_down)
+    image_gen = uuid4()
+    overlay = {"logo": "primary", "position": "top_left"}
+    row = _detail_row(hashtags=[])
+    # A caption-only version: its own generation has no image model or overlay.
+    row["image_path"] = f"{uuid4()}/{image_gen}/{uuid4()}.png"
+    row["generations"] = {
+        "brand_kit_id": None,
+        "provider": "gemini",
+        "text_model": "fake-text-gemini",
+        "image_model": None,
+        "logo_overlay": None,
+        "status": "succeeded",
+        "output": "caption",
+    }
+
+    class _Repo(_RowRepo):
+        async def logo_overlay_of(self, generation_id: UUID) -> dict[str, Any] | None:
+            assert generation_id == image_gen
+            return overlay
+
+    service = ContentService(_Repo(row), _settings())  # type: ignore[arg-type]
+    monkeypatch.setattr(content_module.signing, "is_valid_storage_path", lambda _path: False)
+    out = await service.get_detail(uuid4())
+
+    assert out.image_model == "fake-image-gemini"
+    assert out.regeneration.image_model == "fake-image-gemini"
+    assert out.logo_overlay is not None
+    assert out.logo_overlay.model_dump(mode="json") == overlay
+    assert out.regeneration.logo_overlay == out.logo_overlay

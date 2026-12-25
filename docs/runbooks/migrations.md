@@ -181,17 +181,21 @@ cleanup triggers on `content_items`. Forward-fix is preferred; if a manual rollb
 
 `20261212008000_content_regeneration.sql` adds `generations.source_content_id`,
 `generations.regenerate_scope`, `content_items.version_group_id`, the
-`content_items_set_version_group` trigger, and updates `public.start_generation` and
+`content_items_set_version_group` trigger, and updates `public.start_generation`,
+`public.finish_generation` (which now locks the source post first) and
 `private.generations_guard_transition` (which now also keeps the two new columns immutable).
+Deploy it together with the 014 API: the second foreign key between `content_items` and
+`generations` makes the previous API's embedded reads ambiguous (`PGRST201`).
 Forward-fix is preferred; if a manual rollback is required:
 
 ```sql
 drop trigger content_items_set_version_group on public.content_items;
 drop function private.content_items_set_version_group();
 alter table public.content_items drop column version_group_id;
--- Re-apply both functions before dropping the columns: the 014 versions name them, so every
--- generations update and start would fail in between.
+-- Re-apply all three functions before dropping the columns: the 014 versions name them, so every
+-- generations update, start and finish would fail in between.
 -- re-apply private.generations_guard_transition from 20261212004000_generation_runner.sql
+-- re-apply public.finish_generation from 20261212004000_generation_runner.sql
 -- re-apply public.start_generation from 20261212006000_generation_safeguards.sql
 alter table public.generations drop column regenerate_scope, drop column source_content_id;
 ```

@@ -55,6 +55,7 @@ export const contentKeys = {
   all: ["content"] as const,
   lists: () => ["content", "list"] as const,
   list: (filters: LibraryFiltersState) => ["content", "list", filters] as const,
+  details: () => ["content", "detail"] as const,
   detail: (id: string) => ["content", "detail", id] as const,
 };
 

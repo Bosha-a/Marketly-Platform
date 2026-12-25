@@ -8,6 +8,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
 from fastapi import Depends, Request
+from postgrest.exceptions import APIError as PostgrestAPIError
 
 from app.auth.deps import CurrentUser, get_current_user
 from app.config import Settings
@@ -51,6 +52,7 @@ from app.services.credentials import StoredKey
 from app.services.credentials.service import CredentialsService
 
 MIN_TOKEN_LIFETIME_S = 360.0
+SOURCE_CONTENT_FKEY = "generations_source_content_user_fkey"
 
 
 def _active_request_id() -> UUID:
@@ -256,13 +258,19 @@ class GenerationService:
             "regenerate_scope": req.scope,
         }
 
-        return await self._admit(
-            row_payload,
-            idem_key,
-            request_hash,
-            selection.provider,
-            stored_key,
-        )
+        try:
+            return await self._admit(
+                row_payload,
+                idem_key,
+                request_hash,
+                selection.provider,
+                stored_key,
+            )
+        except PostgrestAPIError as exc:
+            # The post was deleted after it was read above.
+            if exc.code == "23503" and SOURCE_CONTENT_FKEY in (exc.message or ""):
+                raise not_found("content") from exc
+            raise
 
     async def _check_replay(
         self,

@@ -42,7 +42,8 @@ function makeIdempotencyKey(): string {
 
 export interface UseRegenerateOptions {
   client?: RegenerateApiClient;
-  onSucceeded?: (contentId: string) => void;
+  /** `partially_succeeded` means the caption was saved but the image failed. */
+  onSucceeded?: (contentId: string, status: "succeeded" | "partially_succeeded") => void;
   /** Forces a session refresh after `401 auth.token_expired`; defaults to `refreshAccessToken`. */
   refreshToken?: () => Promise<string | null>;
 }
@@ -59,21 +60,26 @@ export function useRegenerate(
   refreshTokenRef.current = options.refreshToken ?? refreshAccessToken;
 
   const idemKeyRef = useRef<string | null>(null);
+  const keyedBodyRef = useRef<string | null>(null);
   const notifiedIdRef = useRef<string | null>(null);
 
   const [generationId, setGenerationId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<ApiError["error"] | null>(null);
 
-  const getKey = useCallback(() => {
-    if (idemKeyRef.current === null) {
+  // An identical retry keeps its key, so a lost response can't start two jobs. A changed request
+  // needs a new one: the API refuses a key it has seen with a different body.
+  const getKey = useCallback((body: RegenerateRequest) => {
+    const serialized = JSON.stringify(body);
+    if (idemKeyRef.current === null || keyedBodyRef.current !== serialized) {
       idemKeyRef.current = makeIdempotencyKey();
+      keyedBodyRef.current = serialized;
     }
     return idemKeyRef.current;
   }, []);
 
   const reset = useCallback(() => {
-    idemKeyRef.current = makeIdempotencyKey();
+    idemKeyRef.current = null;
     notifiedIdRef.current = null;
     setGenerationId(null);
     setIsSubmitting(false);
@@ -85,7 +91,7 @@ export function useRegenerate(
       setIsSubmitting(true);
       setSubmitError(null);
       try {
-        const idemKey = getKey();
+        const idemKey = getKey(body);
         const post = () =>
           apiClient.POST("/api/v1/content/{content_id}/regenerate", {
             params: { path: { content_id: contentId } },
@@ -136,22 +142,23 @@ export function useRegenerate(
   );
 
   const polled = useGeneration(generationId, { client: apiClient });
-  const newContentId =
-    polled.generation &&
-    (polled.generation.status === "succeeded" ||
-      polled.generation.status === "partially_succeeded") &&
-    polled.generation.content_id
-      ? polled.generation.content_id
+  const savedStatus =
+    polled.generation?.status === "succeeded" ||
+    polled.generation?.status === "partially_succeeded"
+      ? polled.generation.status
       : null;
+  const newContentId = savedStatus ? (polled.generation?.content_id ?? null) : null;
 
   useEffect(() => {
-    if (!newContentId || notifiedIdRef.current === newContentId) {
+    if (!newContentId || !savedStatus || notifiedIdRef.current === newContentId) {
       return;
     }
     notifiedIdRef.current = newContentId;
     void queryClient.invalidateQueries({ queryKey: contentKeys.lists() });
-    onSucceededRef.current?.(newContentId);
-  }, [newContentId, queryClient]);
+    // The other versions list the new one too.
+    void queryClient.invalidateQueries({ queryKey: contentKeys.details() });
+    onSucceededRef.current?.(newContentId, savedStatus);
+  }, [newContentId, savedStatus, queryClient]);
 
   return {
     submit,

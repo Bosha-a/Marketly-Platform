@@ -389,3 +389,55 @@ async def test_source_deleted_errors_at_finish_map_cleanly_and_clean_only_upload
     assert error is not None
     assert error["code"] == CONTENT_SOURCE_DELETED
     assert content is None
+
+
+async def test_image_scope_saves_caption_edits_made_while_the_image_was_generated() -> None:
+    repo = _FakeRepo(source=_source_item())
+
+    class _EditingAdapter(_FakeAdapter):
+        async def generate_image(self, *args: Any, **kwargs: Any) -> ImageResult:
+            assert repo.source is not None
+            repo.source = {**repo.source, "caption": "Typo fixed"}
+            return await super().generate_image(*args, **kwargs)
+
+    await run_generation(
+        _gen_row(scope="image"),
+        api_key=SecretStr("fake-key"),
+        key_revision=uuid4(),
+        adapter=_EditingAdapter(),  # type: ignore[arg-type]
+        repo=repo,  # type: ignore[arg-type]
+        storage=_FakeStorage(),
+        credentials=_FakeCreds(),
+    )
+
+    _status, _error, content = repo.finishes[0]
+    assert content is not None
+    assert content["caption"] == "Typo fixed"
+    assert content["original_caption"] == "Original source caption"
+
+
+async def test_image_scope_source_deleted_during_image_call_uploads_nothing() -> None:
+    repo = _FakeRepo(source=_source_item())
+    storage = _FakeStorage()
+
+    class _DeletingAdapter(_FakeAdapter):
+        async def generate_image(self, *args: Any, **kwargs: Any) -> ImageResult:
+            repo.source = None
+            return await super().generate_image(*args, **kwargs)
+
+    await run_generation(
+        _gen_row(scope="image"),
+        api_key=SecretStr("fake-key"),
+        key_revision=uuid4(),
+        adapter=_DeletingAdapter(),  # type: ignore[arg-type]
+        repo=repo,  # type: ignore[arg-type]
+        storage=storage,
+        credentials=_FakeCreds(),
+    )
+
+    status, error, content = repo.finishes[0]
+    assert status == "failed"
+    assert error is not None
+    assert error["code"] == CONTENT_SOURCE_DELETED
+    assert content is None
+    assert storage.uploaded == []

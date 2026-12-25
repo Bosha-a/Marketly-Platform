@@ -223,7 +223,7 @@ describe("RegenerateDialog", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /confirm regenerate/i }));
     await waitFor(() => {
-      expect(onSuccess).toHaveBeenCalledWith("item-new-99");
+      expect(onSuccess).toHaveBeenCalledWith("item-new-99", "succeeded");
     });
     expect(screen.getByRole("link", { name: /view new version/i })).toHaveAttribute(
       "href",
@@ -314,5 +314,33 @@ describe("RegenerateDialog", () => {
 
     fireEvent.change(kitSelect, { target: { value: "kit-1" } });
     expect(screen.getByRole("button", { name: /confirm regenerate/i })).toBeEnabled();
+  });
+
+  it.each([
+    ["has no logos", []],
+    ["lost the chosen logo", [{ ...KIT_1.logos[0]!, kind: "icon" as const }]],
+  ])("drops the original logo and says so when the kit %s", async (_case, logos) => {
+    const POST = vi.fn().mockResolvedValue({
+      error: { error: { code: "x", message: "stop", details: {}, request_id: "r" } },
+    });
+    renderWithQuery(
+      <RegenerateDialog
+        open
+        contentId="item-1"
+        defaults={DEFAULTS}
+        brandKits={[{ ...KIT_1, logos }]}
+        models={MODELS}
+        credentials={CREDS}
+        client={{ POST, GET: vi.fn() } as unknown as RegenerateApiClient}
+        onCancel={vi.fn()}
+        onSuccess={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("checkbox", { name: /add a logo/i })).not.toBeChecked();
+    expect(screen.getByText(/original logo is no longer in this brand kit/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /confirm regenerate/i }));
+    await waitFor(() => expect(POST).toHaveBeenCalledTimes(1));
+    expect(POST.mock.calls[0]?.[1].body.logo_overlay).toBeNull();
   });
 });

@@ -446,3 +446,48 @@ async def test_missing_overlay_logo_raises_422_before_creds_and_start() -> None:
         "registry:caption_and_image",
         f"kit:{_KIT_ID}",
     ]
+
+
+@pytest.mark.parametrize(
+    ("constraint", "is_source"),
+    [
+        ("generations_source_content_user_fkey", True),
+        ("generations_brand_kit_user_fkey", False),
+    ],
+)
+async def test_source_deleted_during_admission_is_404(constraint: str, is_source: bool) -> None:
+    from postgrest.exceptions import APIError as PostgrestAPIError
+
+    class _FailingRepo(_StubRepo):
+        async def start(self, *_args: Any, **_kwargs: Any) -> StartResult:
+            raise PostgrestAPIError(
+                {
+                    "code": "23503",
+                    "message": f'insert violates foreign key constraint "{constraint}"',
+                    "details": None,
+                    "hint": None,
+                }
+            )
+
+    repo = _FailingRepo(source=_source_row())
+    runner = _StubRunner()
+    svc = GenerationService(
+        repo=repo,  # type: ignore[arg-type]
+        user=_user(),
+        settings=_settings(),
+        registry=_RecordingRegistry(repo.calls),  # type: ignore[arg-type]
+        brand_kits=_RecordingKits(repo.calls),  # type: ignore[arg-type]
+        credentials=_RecordingCreds(repo.calls),  # type: ignore[arg-type]
+        job_runner=runner,
+        adapter_factory=lambda *_a, **_kw: None,  # type: ignore[arg-type,return-value]
+    )
+
+    if not is_source:
+        with pytest.raises(PostgrestAPIError):
+            await svc.regenerate(_CONTENT_ID, _req(), None)
+        return
+    with pytest.raises(ApiError) as exc_info:
+        await svc.regenerate(_CONTENT_ID, _req(), None)
+    assert exc_info.value.status == 404
+    assert exc_info.value.code == "content.not_found"
+    assert runner.submitted == []
