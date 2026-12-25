@@ -96,7 +96,15 @@ async def test_content_detail_signed_url_200_then_expired_and_isolation(
     detail = detail_res.json()
     assert detail["caption"]
     assert isinstance(detail["hashtags"], list)
-    assert detail["versions"] == []
+    assert detail["versions"] == [
+        {
+            "id": content_id,
+            "created_at": detail["created_at"],
+            "source_content_id": None,
+        }
+    ]
+    assert detail["regeneration"]["brand_kit_id"] == kit_id
+    assert detail["regeneration"]["image_retry_available"] is False
     assert detail["brand_kit_snapshot"]["logo_kinds"] == ["primary"]
     assert "logos" not in detail["brand_kit_snapshot"]
     assert "storage_path" not in detail_res.text

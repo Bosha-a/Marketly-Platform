@@ -19,6 +19,8 @@ from app.errors import (
     BRAND_KIT_LOGO_MISSING_MESSAGE,
     BRAND_KIT_NAME_TAKEN,
     BRAND_KIT_NOT_FOUND,
+    CONTENT_SOURCE_DELETED,
+    CONTENT_SOURCE_DELETED_MESSAGE,
     CREDENTIALS_BAD_FORMAT,
     CREDENTIALS_INVALID,
     CREDENTIALS_MESSAGES,
@@ -224,6 +226,12 @@ def test_error_code_catalog_constants_match_schema_pattern() -> None:
     assert GENERATION_INTERRUPTED == "generation.interrupted"
     assert GENERATION_INTERRUPTED in ERROR_CODE_CATALOG
     assert GENERATION_INTERRUPTED_MESSAGE == "This generation was interrupted. Please try again."
+    assert CONTENT_SOURCE_DELETED == "content.source_deleted"
+    assert CONTENT_SOURCE_DELETED in ERROR_CODE_CATALOG
+    assert (
+        CONTENT_SOURCE_DELETED_MESSAGE
+        == "The original post was deleted while this version was being made."
+    )
     # Feature 011: an overlay names a logo the kit doesn't have.
     assert BRAND_KIT_LOGO_MISSING == "brand_kit.logo_missing"
     assert BRAND_KIT_LOGO_MISSING in ERROR_CODE_CATALOG

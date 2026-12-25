@@ -9,6 +9,18 @@ import sys
 from pathlib import Path
 
 MIGRATION_NAME_RE = re.compile(r"^(\d{14})_[a-z0-9_]+\.sql$")
+# One-time exceptions to immutable history: path -> the only git blob id it may change to.
+# These two lock tables but had no transaction, so a new database could not be set up, and no
+# later migration could repair that. Only `begin;` and `commit;` were added.
+APPROVED_REWRITES: dict[str, str] = {
+    "supabase/migrations/20261212003000_brand_assets_api_only_writes.sql": (
+        "a816b8356521b119bcc97be8142eee7845ee0927"
+    ),
+    "supabase/migrations/20261212006000_generation_safeguards.sql": (
+        "23b45506af0955510ab3bbf4a0ae374d8b5022a2"
+    ),
+}
+
 CONTRACT_COMMENT_RE = re.compile(r"^--\s*contract:\s*(.+)$", re.IGNORECASE)
 
 DESTRUCTIVE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -222,6 +234,14 @@ def _max_base_migration_timestamp(repo: Path, base_ref: str) -> str | None:
     return max(timestamps) if timestamps else None
 
 
+def _is_approved_rewrite(repo: Path, rel_path: str) -> bool:
+    approved_blob = APPROVED_REWRITES.get(rel_path)
+    if approved_blob is None:
+        return False
+    proc = _run_git(repo, "rev-parse", f"HEAD:{rel_path}")
+    return proc.returncode == 0 and proc.stdout.strip() == approved_blob
+
+
 def check_repo(repo: Path, base_ref: str) -> list[str]:
     diff_proc = _run_git(
         repo,
@@ -274,7 +294,7 @@ def check_repo(repo: Path, base_ref: str) -> list[str]:
 
         if status == "A":
             added_migrations.append(rel_path)
-        else:
+        elif not (status == "M" and _is_approved_rewrite(repo, rel_path)):
             errors.append(
                 f"{rel_path}:1: immutable-history: existing migration must not be modified or deleted (status {status})"
             )

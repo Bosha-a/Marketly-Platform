@@ -7,6 +7,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/api", () => ({
   api: {},
+  redirectToSignIn: vi.fn(),
+  refreshAccessToken: vi.fn().mockResolvedValue(null),
+  withSuppressAuthRedirect: <T,>(fn: () => Promise<T>) => fn(),
 }));
 
 import { ItemView } from "./ItemView";
@@ -45,6 +48,15 @@ function makeDetail(overrides: Partial<ContentItemOut> = {}): ContentItemOut {
     versions: [],
     created_at: "2026-12-15T10:00:00Z",
     updated_at: "2026-12-15T10:00:00Z",
+    regeneration: {
+      brand_kit_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      brand_kit_name: "Roastery",
+      provider: "gemini",
+      text_model: "fake-text-gemini",
+      image_model: "fake-image-gemini",
+      logo_overlay: null,
+      image_retry_available: false,
+    },
     ...overrides,
   };
 }

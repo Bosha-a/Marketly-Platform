@@ -60,7 +60,14 @@ CATALOG: list[tuple[str, str, int, tuple[int, ...], bool, bool]] = [
     ("get", "/api/v1/content/{content_id}", 200, (401, 404), False, False),
     ("patch", "/api/v1/content/{content_id}", 200, (401, 404, 422), False, False),
     ("delete", "/api/v1/content/{content_id}", 204, (401, 404), False, False),
-    ("post", "/api/v1/content/{content_id}/regenerate", 202, (401, 404, 409, 422, 429), True, True),
+    (
+        "post",
+        "/api/v1/content/{content_id}/regenerate",
+        202,
+        (401, 404, 409, 422, 429),
+        False,
+        True,
+    ),
 ]
 
 

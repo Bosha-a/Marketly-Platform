@@ -20,6 +20,8 @@
 -- between the count and the policy change, and waits for uploads already in progress, so the
 -- count and the cutover see the same bucket. It is held until the transaction commits.
 
+begin;
+
 lock table storage.objects in share row exclusive mode;
 
 do $$
@@ -74,3 +76,5 @@ create policy storage_objects_delete_own
     bucket_id = 'generated-images'
     and (storage.foldername(name))[1] = (select auth.uid())::text
   );
+
+commit;

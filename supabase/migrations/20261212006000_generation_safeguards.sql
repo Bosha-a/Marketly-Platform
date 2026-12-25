@@ -1,5 +1,7 @@
 -- Generation safeguards: request-key checks, active index, and atomic start_generation RPC (012).
 
+begin;
+
 -- Block concurrent writes for the rest of this migration, so no row written by an older API or
 -- a client can break the new checks between the clean-up below and their validation.
 lock table public.generations in share row exclusive mode;
@@ -278,3 +280,5 @@ select cron.schedule(
   '* * * * *',
   'select private.sweep_interrupted_generations()'
 );
+
+commit;

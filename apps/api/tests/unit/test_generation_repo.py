@@ -139,3 +139,47 @@ async def test_start_rate_limited_outcomes_preserve_retry_after() -> None:
         repo = GenerationRepo(db, _USER_ID)  # type: ignore[arg-type]
         res = await repo.start({}, None, "d" * 64)
         assert res == StartResult(outcome=outcome, row=None, retry_after_s=delay)
+
+
+async def test_start_passes_regeneration_columns_in_p_row() -> None:
+    db = _StubDb({"outcome": "created", "generation": _gen_row("queued")})
+    repo = GenerationRepo(db, _USER_ID)  # type: ignore[arg-type]
+    src_id = str(uuid4())
+    row_arg = {
+        "id": str(_GEN_ID),
+        "brief": "Regenerated brief",
+        "source_content_id": src_id,
+        "regenerate_scope": "caption",
+    }
+
+    await repo.start(row_arg, None, "e" * 64)
+
+    assert db.rpc_calls == [
+        (
+            "start_generation",
+            {
+                "p_row": row_arg,
+                "p_idempotency_key": None,
+                "p_request_hash": "e" * 64,
+                "p_slot_available": True,
+            },
+        )
+    ]
+
+
+async def test_source_for_returns_item_with_embedded_generation_or_none() -> None:
+    source_row = {
+        "id": str(_CONTENT_ID),
+        "caption": "Original caption",
+        "generations": {"brief": "Launch espresso blend", "goal": "promotion"},
+    }
+    db = _StubDb(rpc_data=None, content_rows=[source_row])
+    repo = GenerationRepo(db, _USER_ID)  # type: ignore[arg-type]
+
+    found = await repo.source_for(_CONTENT_ID)
+    assert found == source_row
+    assert db.table_calls == ["content_items"]
+
+    empty_db = _StubDb(rpc_data=None, content_rows=[])
+    empty_repo = GenerationRepo(empty_db, _USER_ID)  # type: ignore[arg-type]
+    assert await empty_repo.source_for(_CONTENT_ID) is None
