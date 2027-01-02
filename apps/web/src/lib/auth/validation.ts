@@ -8,9 +8,12 @@ const emailSchema = z
   .email("Enter a valid email address");
 
 const policyPasswordSchema = z
-  .string({ error: "Password must be at least 8 characters" })
-  .min(8, "Password must be at least 8 characters")
-  .max(72, "Password must be at most 72 characters");
+  .string({ error: "Password must be at least 10 characters" })
+  .min(10, "Password must be at least 10 characters")
+  .max(72, "Password must be at most 72 characters")
+  // The same rule as `password_requirements` in supabase/config.jsonc.
+  .regex(/[A-Za-z]/, "Password must include a letter and a number")
+  .regex(/[0-9]/, "Password must include a letter and a number");
 
 export const signUpSchema = z.object({
   email: emailSchema,

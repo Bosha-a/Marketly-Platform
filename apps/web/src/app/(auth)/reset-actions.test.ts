@@ -14,6 +14,7 @@ const authMock = {
   resetPasswordForEmail: vi.fn(),
   getClaims: vi.fn(),
   updateUser: vi.fn(),
+  signOut: vi.fn(),
 };
 
 vi.mock("next/navigation", () => ({
@@ -71,11 +72,11 @@ describe("password reset server actions", () => {
     authMock.getClaims.mockResolvedValueOnce({ data: { claims: { sub: "user-1" } } });
 
     const res = await updatePassword({}, makeFormData({ password: "short", subject: "user-1" }));
-    expect(res.fieldErrors?.password).toBe("Password must be at least 8 characters");
+    expect(res.fieldErrors?.password).toBe("Password must be at least 10 characters");
     expect(authMock.updateUser).not.toHaveBeenCalled();
   });
 
-  it("calls updateUser and redirects to Account with confirmation message on valid password", async () => {
+  it("calls updateUser and ends the session and asks for a new sign-in on valid password", async () => {
     const { updatePassword } = await import("./actions");
     authMock.getClaims.mockResolvedValueOnce({ data: { claims: { sub: "user-1" } } });
     authMock.updateUser.mockResolvedValueOnce({ error: null });
@@ -83,9 +84,10 @@ describe("password reset server actions", () => {
     await expect(
       updatePassword({}, makeFormData({ password: "NewValidPassword1!", subject: "user-1" })),
     ).rejects.toMatchObject({
-      location: "/settings/account?message=Your%20password%20was%20updated.",
+      location: "/sign-in?message=Your%20password%20was%20updated.%20Sign%20in%20with%20it.",
     });
     expect(authMock.updateUser).toHaveBeenCalledWith({ password: "NewValidPassword1!" });
+    expect(authMock.signOut).toHaveBeenCalledWith({ scope: "local" });
   });
 
   it("redirects to /forgot-password when there is no recovery session", async () => {

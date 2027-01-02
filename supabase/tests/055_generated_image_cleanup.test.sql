@@ -1,6 +1,7 @@
 -- Feature 013: generated_image_cleanup table, triggers, RLS, and function grants (D3–D8).
 begin;
 \ir _support/helpers.psql
+select pg_temp.allow_client_inserts();
 
 select plan(18);
 

@@ -57,7 +57,7 @@ describe("auth server actions", () => {
     const { signUp } = await import("./actions");
     const state = await signUp({}, makeFormData({ email: "user@example.com", password: "short" }));
 
-    expect(state.fieldErrors?.password).toBe("Password must be at least 8 characters");
+    expect(state.fieldErrors?.password).toBe("Password must be at least 10 characters");
     expect(authMock.signUp).not.toHaveBeenCalled();
     for (const spy of spies) {
       expect(JSON.stringify(spy.mock.calls)).not.toContain("short");

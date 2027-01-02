@@ -47,6 +47,7 @@ def main(argv: list[str] | None = None) -> int:
         host=host,
         port=port,
         reload=is_dev,
+        server_header=False,
     )
     return 0
 

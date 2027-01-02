@@ -58,31 +58,30 @@ def test_missing_supabase_url_exits_2_and_names_variable_without_values(
     assert "test-anon-key-value" not in proc.stderr
 
 
-def test_fake_providers_rejected_in_production() -> None:
-    """FAKE_PROVIDERS=true must be rejected when ENVIRONMENT=production."""
-    with pytest.raises(ValidationError, match="FAKE_PROVIDERS"):
-        Settings(
-            _env_file=None,
-            environment="production",
-            supabase_url="https://example.supabase.co",
-            supabase_anon_key="anon-key",
-            supabase_service_role_key="service-role-key",
-            database_url="postgresql://user:pass@db.example.com:5432/postgres",
-            cors_origins="https://app.marketly.example",
-            fake_providers=True,
-        )
+def _hosted(environment: str, **overrides: object) -> Settings:
+    values: dict[str, object] = {
+        "environment": environment,
+        "supabase_url": "https://example.supabase.co",
+        "supabase_anon_key": "anon-key",
+        "supabase_service_role_key": "service-role-key",
+        "database_url": "postgresql://postgres:postgres@127.0.0.1:54322/postgres",
+        "cors_origins": "https://app.marketly.example",
+        **overrides,
+    }
+    return Settings(_env_file=None, **values)  # type: ignore[arg-type]
 
-    staging_cfg = Settings(
-        _env_file=None,
-        environment="staging",
-        supabase_url="https://example.supabase.co",
-        supabase_anon_key="anon-key",
-        supabase_service_role_key="service-role-key",
-        database_url="postgresql://postgres:postgres@127.0.0.1:54322/postgres",
-        cors_origins="https://app.marketly.example",
-        fake_providers=True,
-    )
-    assert staging_cfg.fake_providers is True
+
+@pytest.mark.parametrize("environment", ["staging", "production"])
+def test_fake_providers_rejected_outside_development(environment: str) -> None:
+    assert _hosted(environment).fake_providers is False
+    with pytest.raises(ValidationError, match="FAKE_PROVIDERS"):
+        _hosted(environment, fake_providers=True)
+
+
+@pytest.mark.parametrize("environment", ["staging", "production"])
+def test_http_cors_origin_rejected_outside_development(environment: str) -> None:
+    with pytest.raises(ValidationError, match="CORS_ORIGINS"):
+        _hosted(environment, cors_origins="http://app.marketly.example")
 
 
 def test_invalid_cors_origins_rejected() -> None:
@@ -102,7 +101,7 @@ def test_invalid_cors_origins_rejected() -> None:
 def test_check_config_prints_ok_with_environment(tmp_path: Path) -> None:
     """Valid config exits 0 and prints `config ok (<ENVIRONMENT>)`."""
     env = os.environ.copy()
-    env.update(_base_env(ENVIRONMENT="staging"))
+    env.update(_base_env(ENVIRONMENT="staging", CORS_ORIGINS="https://app.marketly.example"))
 
     proc = subprocess.run(
         [sys.executable, "-m", "app", "--check-config"],

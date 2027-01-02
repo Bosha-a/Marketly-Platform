@@ -11,6 +11,7 @@ from pydantic import SecretStr
 from app.config import Settings
 from app.db.user_db import user_db_for
 from tests.integration.conftest import TestUser
+from tests.support.content import admin_db
 
 pytestmark = pytest.mark.anyio
 
@@ -31,6 +32,7 @@ async def test_postgrest_imatch_literal_search_probe(
     ]
 
     db = user_db_for(user_a.id, SecretStr(user_a.token), integration_settings)
+    admin = admin_db(integration_settings)
     try:
         snapshot = {
             "id": str(uuid4()),
@@ -46,7 +48,7 @@ async def test_postgrest_imatch_literal_search_probe(
         for caption in captions:
             gen_id = str(uuid4())
             await (
-                db.table("generations")
+                admin.table("generations")
                 .insert(
                     {
                         "id": gen_id,
@@ -108,4 +110,5 @@ async def test_postgrest_imatch_literal_search_probe(
             matched = [row["caption"] for row in resp.data]
             assert matched == expected, f"term={term!r} escaped={escaped!r} matched={matched!r}"
     finally:
+        await admin.aclose()
         await db.aclose()

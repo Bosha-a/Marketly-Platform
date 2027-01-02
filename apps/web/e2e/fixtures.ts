@@ -65,7 +65,22 @@ async function createUser(): Promise<TestUser> {
   return { id, email };
 }
 
-const deleteUser = (user: TestUser) =>
+/** The path of the link that Auth would email. A `signup` link also creates the account. */
+export async function emailLink(
+  type: "signup" | "recovery",
+  email: string,
+): Promise<{ id: string; path: string }> {
+  const link = await call<{ id: string; hashed_token: string }>(
+    "POST",
+    `${SUPABASE}/auth/v1/admin/generate_link`,
+    { type, email, ...(type === "signup" && { password: PASSWORD }) },
+    admin,
+  );
+  const linkType = type === "signup" ? "email" : "recovery";
+  return { id: link.id, path: `/auth/confirm?token_hash=${link.hashed_token}&type=${linkType}` };
+}
+
+export const deleteUser = (user: TestUser) =>
   call("DELETE", `${SUPABASE}/auth/v1/admin/users/${user.id}`, undefined, admin);
 
 /** A key, a kit with the longest name, and a post with a long unbroken caption. */

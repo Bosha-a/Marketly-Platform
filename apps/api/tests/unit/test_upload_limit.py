@@ -63,17 +63,25 @@ def test_content_length_over_6mb_rejected_before_reading_body() -> None:
     assert called is False
 
 
-def test_other_routes_not_blocked_by_logo_upload_limit() -> None:
-    app = create_app(_make_settings())
-    app.dependency_overrides[get_current_user] = _fake_user
-    client = TestClient(app)
-
+def test_other_routes_are_capped_before_sign_in_is_checked() -> None:
+    client = TestClient(create_app(_make_settings()))
     resp = client.post(
         "/api/v1/brand-kits",
-        headers={"Content-Length": str(7 * 1024 * 1024), "Content-Type": "application/json"},
-        content=b"{}",
+        headers={"Content-Type": "application/json"},
+        content=b"x" * (512 * 1024 + 1),
     )
-    assert resp.status_code != 413
+    assert resp.status_code == 413  # not 401: no token was sent
+    assert resp.json()["error"]["code"] == "request.too_large"
+
+
+def test_body_at_the_cap_reaches_the_sign_in_check() -> None:
+    client = TestClient(create_app(_make_settings()))
+    resp = client.post(
+        "/api/v1/brand-kits",
+        headers={"Content-Type": "application/json"},
+        content=b'"' + b"x" * (512 * 1024 - 2) + b'"',
+    )
+    assert resp.status_code == 401
 
 
 def test_streamed_messages_each_under_the_cap_are_cut_off_once_their_total_passes_it() -> None:
@@ -81,7 +89,7 @@ def test_streamed_messages_each_under_the_cap_are_cut_off_once_their_total_passe
     that consumes the whole body. The total, not any single message, trips the cap."""
     import anyio
 
-    from app.middleware.upload_limit import MAX_LOGO_UPLOAD_BODY_BYTES, LogoUploadLimitMiddleware
+    from app.middleware.upload_limit import MAX_LOGO_UPLOAD_BODY_BYTES, BodyLimitMiddleware
 
     chunk = b"x" * (1024 * 1024)
     assert len(chunk) < MAX_LOGO_UPLOAD_BODY_BYTES
@@ -113,7 +121,7 @@ def test_streamed_messages_each_under_the_cap_are_cut_off_once_their_total_passe
         "path": f"/api/v1/brand-kits/{uuid4()}/logos/primary",
         "headers": [(b"content-type", b"multipart/form-data; boundary=x")],
     }
-    anyio.run(LogoUploadLimitMiddleware(probe), scope, receive, send)
+    anyio.run(BodyLimitMiddleware(probe), scope, receive, send)
 
     assert sent[0]["status"] == 413
     assert consumed <= MAX_LOGO_UPLOAD_BODY_BYTES

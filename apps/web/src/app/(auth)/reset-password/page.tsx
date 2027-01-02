@@ -13,5 +13,5 @@ export default async function ResetPasswordPage() {
     redirect("/forgot-password");
   }
 
-  return <ResetPasswordForm subject={data.claims.sub} />;
+  return <ResetPasswordForm subject={data.claims.sub} email={data.claims.email ?? null} />;
 }

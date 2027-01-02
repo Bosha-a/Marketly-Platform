@@ -24,6 +24,7 @@ from app.errors import (
     PROVIDER_UNAVAILABLE,
     PROVIDER_VERIFY_UNREACHABLE_RECHECK_MESSAGE,
     PROVIDER_VERIFY_UNREACHABLE_SAVE_MESSAGE,
+    RATE_LIMITED_PER_MINUTE,
     ApiError,
 )
 from app.logging import register_secret
@@ -46,6 +47,8 @@ _TRANSIENT_PROVIDER_CODES = frozenset(
 
 class CredentialStoreProtocol(Protocol):
     """Persistence contract satisfied by ``CredentialStore`` and unit fakes."""
+
+    async def admit_check(self, user_id: UUID) -> int: ...
 
     async def save(
         self,
@@ -116,6 +119,7 @@ class CredentialsService:
         trimmed = check_format(provider, key, allow_fake=self._settings.fake_providers)
         register_secret(trimmed.get_secret_value())
 
+        await self._require_check_allowed(user_id)
         hint = key_hint(trimmed)
         revision = await self._store.save(user_id, provider, trimmed, hint)
         return await self._verify_and_record(
@@ -124,6 +128,7 @@ class CredentialsService:
 
     async def verify(self, user_id: UUID, provider: Provider) -> CredentialStatus:
         """Re-verify an already stored provider key and return its updated status."""
+        await self._require_check_allowed(user_id)
         stored = await self._store.read(user_id, provider)
         if stored is None:
             raise ApiError(
@@ -135,6 +140,18 @@ class CredentialsService:
         return await self._verify_and_record(
             user_id, provider, stored.key, stored.revision, stored.key_hint, on_save=False
         )
+
+    async def _require_check_allowed(self, user_id: UUID) -> None:
+        """Raise 429 after 10 key checks in a minute: each one calls the provider."""
+        wait_s = await self._store.admit_check(user_id)
+        if wait_s > 0:
+            raise ApiError(
+                status=429,
+                code=RATE_LIMITED_PER_MINUTE,
+                message=f"Too many key checks. Try again in {wait_s} seconds.",
+                details={"retry_after_s": wait_s},
+                headers={"Retry-After": str(wait_s)},
+            )
 
     async def remove(self, user_id: UUID, provider: Provider) -> None:
         """Delete a stored provider key and its Vault secret, or raise 404 if absent."""
