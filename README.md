@@ -1,6 +1,40 @@
 # Marketly - ماركتلي 
 
-BYOK (Bring Your Own Key) social media content generation workspace built with Next.js 15, FastAPI, and Supabase.
+Marketly writes captions and creates images for Facebook, Instagram and LinkedIn posts, using your own Google Gemini or OpenAI API key. You save your brand's colors, fonts and logos once, describe the post you want, and get a caption and an image sized for the platform you picked.
+
+It is a multi-tenant web app built with Next.js 15, FastAPI and Supabase. Because it is BYOK (Bring Your Own Key), the AI provider bills you directly for what you generate.
+
+## Features
+
+- **Bring your own key**: Connect a Gemini or OpenAI key. Keys are verified with the provider and stored in Supabase Vault.
+- **Choice of model**: Pick the text and image model for each post.
+- **Brand Kits**: Save colors, fonts and up to three logo variants (primary, light and icon) for each brand.
+- **Post generation**: Write a brief, choose a goal and an optional call to action, then generate a caption alone or a caption with an image.
+- **Platform sizing**: Images are fitted to the chosen platform, and your logo can be placed in any corner.
+- **Content library**: Search, filter, favorite and edit saved posts, or regenerate one as a new version.
+- **Private data**: The API checks ownership on every request, and Postgres row-level security enforces it again in the database.
+
+| Platform | Image size | Caption limit |
+| --- | --- | --- |
+| Instagram | 1080 × 1350 | 2,200 characters |
+| Facebook | 1080 × 1080 | 63,206 characters |
+| LinkedIn | 1200 × 627 | 3,000 characters |
+
+## How It Works
+
+1. Create an account and add your Gemini or OpenAI key.
+2. Create a Brand Kit.
+3. Choose a platform and model, write a brief, and generate the post.
+4. Edit the caption, copy it, or regenerate the post from your library.
+
+## Tech Stack
+
+| Part | Technology |
+| --- | --- |
+| Web | Next.js 15, React 19, TypeScript, Tailwind CSS 4, TanStack Query |
+| API | Python 3.12, FastAPI, Pydantic, Pillow |
+| Data and sign-in | Supabase (Postgres, Auth, Storage, Vault) |
+| Tests | Vitest, Playwright, axe, pytest, pgTAP |
 
 ## Repository Layout
 
@@ -95,3 +129,7 @@ Install the test browser once with `pnpm --filter web exec playwright install ch
 - See [API Conventions](docs/api/conventions.md), [v1 Endpoint Catalog](docs/api/endpoint-catalog.md), and [API Changelog](docs/api-changelog.md) for the frozen v1 API contract.
 - See [CONTRIBUTING.md](CONTRIBUTING.md) for the pull request flow (`ci-ok`, `ai-review`, `owner-signoff`) and ADR rules.
 - See [SECURITY.md](SECURITY.md) to report security vulnerabilities privately.
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE).
