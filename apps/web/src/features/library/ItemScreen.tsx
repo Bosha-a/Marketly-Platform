@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import React from "react";
 import { useSetup } from "@/features/generate/useSetup";
-import { messageFor } from "@/lib/errors";
+import { errorText } from "@/lib/errors";
 import { ItemView } from "./ItemView";
 
 export function ItemScreen({ contentId }: { contentId: string }) {
@@ -22,7 +22,7 @@ export function ItemScreen({ contentId }: { contentId: string }) {
         credentials={setup.credentials}
         models={setup.models}
         isLoadingSetup={setup.isLoading}
-        setupError={setup.error ? messageFor(setup.error).message : null}
+        setupError={setup.error ? errorText(setup.error) : null}
         onSelectVersion={(nextId) => router.push(`/library/${nextId}`)}
       />
     </>

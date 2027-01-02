@@ -189,7 +189,7 @@ describe("LibraryGrid", () => {
     fireEvent.click(favBtn);
 
     // Rolled back after failure and shows error, without refetching GET /content.
-    expect(await screen.findByRole("alert")).toHaveTextContent("Favorite update failed.");
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Something went wrong\. Try again\. Reference: \S+/);
     expect(screen.getByRole("button", { name: /^favorite$/i })).toHaveAttribute(
       "aria-pressed",
       "false",

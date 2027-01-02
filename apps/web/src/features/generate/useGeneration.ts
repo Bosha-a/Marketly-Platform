@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ApiError, components } from "@marketly/api-client";
 
 import { api } from "@/lib/api";
+import { unwrap } from "@/lib/errors";
 
 export type GenerationOut = components["schemas"]["GenerationOut"];
 export type GenerationStatus = GenerationOut["status"];
@@ -66,10 +67,7 @@ export function useGeneration(
       const res = await client.GET("/api/v1/generations/{generation_id}", {
         params: { path: { generation_id: generationId } },
       });
-      if (res.error || !res.data) {
-        throw new Error(res.error?.error.message ?? "Failed to fetch generation status.");
-      }
-      return res.data;
+      return unwrap(res);
     },
     refetchInterval: (q) => {
       const status = q.state.data?.status;
@@ -109,10 +107,7 @@ export function useGeneration(
       const res = await client.POST("/api/v1/generations/{generation_id}/cancel", {
         params: { path: { generation_id: generationId } },
       });
-      if (res.error || !res.data) {
-        throw new Error(res.error?.error.message ?? "Could not cancel generation.");
-      }
-      return res.data;
+      return unwrap(res);
     },
     onSuccess: (updated) => {
       queryClient.setQueryData(["generation", generationId], updated);

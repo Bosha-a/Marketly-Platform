@@ -6,6 +6,7 @@ import React, { useState } from "react";
 import type { ApiError, components } from "@marketly/api-client";
 
 import { api } from "@/lib/api";
+import { errorText, unwrap } from "@/lib/errors";
 import { formatForCopy } from "@/lib/content/formatForCopy";
 
 type ContentItemOut = components["schemas"]["ContentItemOut"];
@@ -38,10 +39,7 @@ export function ResultPanel({ generation, client }: ResultPanelProps) {
       const res = await apiClient.GET("/api/v1/content/{content_id}", {
         params: { path: { content_id: contentId } },
       });
-      if (res.error || !res.data) {
-        throw new Error(res.error?.error.message ?? "Could not load generated content.");
-      }
-      return res.data;
+      return unwrap(res);
     },
   });
 
@@ -54,7 +52,7 @@ export function ResultPanel({ generation, client }: ResultPanelProps) {
   }
 
   if (query.error || !query.data) {
-    return <p role="alert">{query.error?.message ?? "Could not load generated content."}</p>;
+    return <p role="alert">{errorText(query.error)}</p>;
   }
 
   const content = query.data;

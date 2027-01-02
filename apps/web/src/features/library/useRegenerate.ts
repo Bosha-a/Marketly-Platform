@@ -127,7 +127,7 @@ export function useRegenerate(
               code: "internal.error",
               message: "Could not start regeneration.",
               details: {},
-              request_id: "00000000-0000-0000-0000-000000000000",
+              request_id: "",
             },
           );
           return null;

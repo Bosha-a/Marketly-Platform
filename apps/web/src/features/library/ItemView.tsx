@@ -3,6 +3,7 @@
 import Link from "next/link";
 import React, { useEffect, useState } from "react";
 import type { components } from "@marketly/api-client";
+import { errorText } from "@/lib/errors";
 import { formatForCopy } from "@/lib/content/formatForCopy";
 import { CaptionEditor } from "./CaptionEditor";
 import { DeleteContentDialog } from "./DeleteContentDialog";
@@ -104,7 +105,7 @@ export function ItemView({
   if (isError) {
     return (
       <div role="alert" className="grid justify-items-start gap-3 rounded-lg bg-error-bg p-4">
-        <p>{error?.message ?? "Could not load content item."}</p>
+        <p>{errorText(error)}</p>
         <button type="button" onClick={() => void refetch()}>
           Retry
         </button>
@@ -330,7 +331,7 @@ export function ItemView({
         createdAt={content.created_at}
         captionPreview={previewOf(content.caption)}
         isDeleting={isDeleting}
-        errorMessage={deleteError?.message ?? null}
+        errorMessage={deleteError ? errorText(deleteError) : null}
         onCancel={() => setDeleteDialogOpen(false)}
         onConfirm={() => {
           void deleteItem(content.id)

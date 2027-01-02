@@ -6,6 +6,7 @@ import { useCallback, useMemo, useState } from "react";
 import type { ApiError, components } from "@marketly/api-client";
 
 import { api } from "@/lib/api";
+import { unwrap } from "@/lib/errors";
 import { SEARCH_MAX_LENGTH, SEARCH_MIN_LENGTH } from "./display";
 
 export { SEARCH_MAX_LENGTH, SEARCH_MIN_LENGTH };
@@ -206,10 +207,7 @@ export function useLibrary(options: UseLibraryOptions = {}) {
       const res = await apiClient.GET("/api/v1/content", {
         params: { query: params },
       });
-      if (res.error || !res.data) {
-        throw new Error(res.error?.error.message ?? "Could not load your content library.");
-      }
-      return res.data;
+      return unwrap(res);
     },
     refetchInterval: SIGNED_URL_REFRESH_MS,
     getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,

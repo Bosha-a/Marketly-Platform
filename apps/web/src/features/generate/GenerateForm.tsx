@@ -11,6 +11,7 @@ import {
   withSuppressAuthRedirect,
 } from "@/lib/api";
 
+import { BrandKitSelect } from "@/features/brand-kits/BrandKitSelect";
 import { LOGO_MISSING_CODE, LogoOverlayPicker } from "./LogoOverlayPicker";
 import { ModelPicker } from "./ModelPicker";
 import { getNextStep } from "./nextSteps";
@@ -307,22 +308,13 @@ export function GenerateForm({
         {fieldErrors.brief && <p role="alert">{fieldErrors.brief}</p>}
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
-        <div className="grid gap-1">
-          <label htmlFor="generate-brand-kit">Brand Kit</label>
-          <select
-            id="generate-brand-kit"
-            value={brandKitId}
-            onChange={(e) => handleBrandKitChange(e.target.value)}
-          >
-            <option value="">Choose a Brand Kit</option>
-            {brandKits.map((kit) => (
-              <option key={kit.id} value={kit.id}>
-                {kit.name}
-              </option>
-            ))}
-          </select>
-          {fieldErrors.brand_kit_id && <p role="alert">{fieldErrors.brand_kit_id}</p>}
-        </div>
+        <BrandKitSelect
+          id="generate-brand-kit"
+          kits={brandKits}
+          value={brandKitId}
+          onChange={handleBrandKitChange}
+          error={fieldErrors.brand_kit_id}
+        />
         <div className="grid gap-1">
           <label htmlFor="generate-platform">Platform</label>
           <select
@@ -416,6 +408,9 @@ export function GenerateForm({
       {submitError && submitError.code !== LOGO_MISSING_CODE && (
         <div role="alert" className="grid justify-items-start gap-2 rounded-lg bg-error-bg p-4">
           <p>{submitError.message}</p>
+          {submitError.request_id && (
+            <p className="select-all text-sm">Reference: {submitError.request_id}</p>
+          )}
           {nextStep && (
             <>
               <p>{nextStep.instruction}</p>

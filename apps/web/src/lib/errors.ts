@@ -85,6 +85,12 @@ export function unwrap<T>(result: { data?: T; error?: unknown; response?: Respon
   });
 }
 
+/** The message and reference as one line, for places that show plain text. */
+export function errorText(error: unknown): string {
+  const { message, requestId } = messageFor(error);
+  return requestId ? `${message} Reference: ${requestId}` : message;
+}
+
 /** What to show for any thrown value. Unknown errors never expose their own text. */
 export function messageFor(error: unknown): { message: string; requestId: string | null } {
   if (error instanceof ApiRequestError) {

@@ -207,6 +207,9 @@
   .btn-danger {
     color: var(--error);
   }
+  .btn-danger:disabled {
+    color: var(--ink-soft);
+  }
   .btn-icon {
     width: 2.75rem;
     padding: 0;

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import React, { useEffect, useRef, useState } from "react";
 import type { components } from "@marketly/api-client";
+import { errorText } from "@/lib/errors";
 
 import { LogoOverlayPicker } from "@/features/generate/LogoOverlayPicker";
 import { ModelPicker } from "@/features/generate/ModelPicker";
@@ -369,7 +370,14 @@ export function RegenerateDialog({
             </>
           )}
 
-          {submitError && <p role="alert">{submitError.message}</p>}
+          {submitError && (
+            <div role="alert">
+              <p>{submitError.message}</p>
+              {submitError.request_id && (
+                <p className="select-all text-sm">Reference: {submitError.request_id}</p>
+              )}
+            </div>
+          )}
 
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" onClick={onCancel} disabled={isSubmitting}>
@@ -385,13 +393,13 @@ export function RegenerateDialog({
       {inProgress && (
         <div className="grid gap-4">
           {isPolling && !generation && <p role="status">Starting…</p>}
-          {pollError && <p role="alert">{pollError.message}</p>}
+          {pollError && <p role="alert">{errorText(pollError)}</p>}
           {generation && (
             <ProgressPanel
               generation={generation}
               timedOut={timedOut}
               isCanceling={isCanceling}
-              cancelError={cancelError?.message ?? null}
+              cancelError={cancelError ? errorText(cancelError) : null}
               onCancel={cancel}
             />
           )}
