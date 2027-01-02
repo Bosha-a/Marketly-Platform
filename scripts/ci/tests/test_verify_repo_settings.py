@@ -49,8 +49,8 @@ def _compliant_snapshot() -> RepoSettingsSnapshot:
         vulnerability_reporting_enabled=True,
         fork_pr_approval_policy="all_external_contributors",
         default_workflow_permissions="read",
-        actions_secrets={"ANTHROPIC_API_KEY"},
-        dependabot_secrets={"ANTHROPIC_API_KEY"},
+        actions_secrets={"GEMINI_API_KEY"},
+        dependabot_secrets={"GEMINI_API_KEY"},
         environments={
             "staging": {
                 "name": "staging",
@@ -114,16 +114,16 @@ def test_missing_production_reviewer_fails_and_names_environment() -> None:
     assert any("production" in err and "reviewer" in err.lower() for err in errors)
 
 
-def test_missing_anthropic_key_in_actions_or_dependabot_fails() -> None:
+def test_missing_gemini_key_in_actions_or_dependabot_fails() -> None:
     snap_actions = _compliant_snapshot()
     snap_actions.actions_secrets = set()
     errors_actions = verify_snapshot(snap_actions)
-    assert any("ANTHROPIC_API_KEY" in err and "Actions" in err for err in errors_actions)
+    assert any("GEMINI_API_KEY" in err and "Actions" in err for err in errors_actions)
 
     snap_dep = _compliant_snapshot()
     snap_dep.dependabot_secrets = set()
     errors_dep = verify_snapshot(snap_dep)
-    assert any("ANTHROPIC_API_KEY" in err and "Dependabot" in err for err in errors_dep)
+    assert any("GEMINI_API_KEY" in err and "Dependabot" in err for err in errors_dep)
 
 
 def test_missing_staging_environment_or_non_main_branch_fails() -> None:

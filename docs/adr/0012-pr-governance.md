@@ -1,7 +1,7 @@
 # ADR-0012: Pull Request Governance, CI Aggregation, and Public Repository Hardening
 
 - **Status**: Accepted
-- **Date**: 2026-12-11
+- **Date**: 2026-12-11 (amended 2026-12-25: the AI review uses Gemini instead of Claude Code)
 - **Deciders**: Repository owner
 - **Related Specs**: `001-repo-ci-environments` (Research R4, R6, R7, R8, R9, R10)
 
@@ -25,9 +25,9 @@ Implement pull request governance using the following architecture:
    - `ci-ok` (`if: always()`) aggregates all jobs, treating `skipped` as success and failing on any `failure` or `cancelled`. Only `ci-ok` is required in the `main` ruleset.
 2. **AI Code Review Gate (`.github/workflows/ai-review.yml`)**:
    - Triggered solely on `pull_request_target` with one job posting the `ai-review` commit status on the head SHA.
-   - Checks out the PR head into a separate directory without executing PR code, running Claude Code with read-only file tools (no shell).
+   - Sends the PR diff, the Constitution and the ADRs as text to the Gemini API (`scripts/ci/gemini_review.py`, model `gemini-helium`). PR files are never checked out or executed, and the model has no tools. Any API failure fails the review.
    - Fork PRs fail with `"Awaiting owner approval (label safe-to-review)"` until the owner adds `safe-to-review`; any fork `synchronize` removes `safe-to-review`.
-   - `ANTHROPIC_API_KEY` is stored as both an Actions secret and a Dependabot secret so Dependabot PRs receive a real review.
+   - `GEMINI_API_KEY` is stored as both an Actions secret and a Dependabot secret so Dependabot PRs receive a real review.
    - **Trust boundary**: `ai-review` is a **quality gate, not a security boundary** (PR text could attempt prompt injection). All security-sensitive paths and manifests are enforced by `owner-signoff`.
 3. **Owner Sign-Off Security Gate (`.github/workflows/owner-signoff.yml`)**:
    - Triggered on `pull_request_target`, checking out only the **base** branch (`scripts/ci/owner_signoff.py`) and never executing PR code.
@@ -48,12 +48,11 @@ Implement pull request governance using the following architecture:
    - `dorny/paths-filter`
    - `actions/dependency-review-action`
    - `gitleaks/gitleaks-action`
-   - `anthropics/claude-code-action`
 
 ## Consequences
 
 - Solo-owner protected changes are securely gated without fighting GitHub's self-approval restriction.
-- Fork pull requests cannot exfiltrate `ANTHROPIC_API_KEY` or deployment secrets, nor weaken `owner-signoff` or `ai-review` workflows.
+- Fork pull requests cannot exfiltrate `GEMINI_API_KEY` or deployment secrets, nor weaken `owner-signoff` or `ai-review` workflows.
 - Adding any new third-party GitHub Action or direct dependency requires updating or adding an Accepted ADR before merge.
 - All third-party Actions must be pinned by full commit SHA and updated through Dependabot (`github-actions`).
 
