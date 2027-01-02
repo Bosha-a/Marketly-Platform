@@ -114,10 +114,10 @@ def verify_snapshot(snapshot: RepoSettingsSnapshot) -> list[str]:
             f"(got {snapshot.default_workflow_permissions!r})."
         )
 
-    if "ANTHROPIC_API_KEY" not in snapshot.actions_secrets:
-        errors.append("Secret ANTHROPIC_API_KEY is missing from Actions repository secrets.")
-    if "ANTHROPIC_API_KEY" not in snapshot.dependabot_secrets:
-        errors.append("Secret ANTHROPIC_API_KEY is missing from Dependabot repository secrets.")
+    if "GEMINI_API_KEY" not in snapshot.actions_secrets:
+        errors.append("Secret GEMINI_API_KEY is missing from Actions repository secrets.")
+    if "GEMINI_API_KEY" not in snapshot.dependabot_secrets:
+        errors.append("Secret GEMINI_API_KEY is missing from Dependabot repository secrets.")
 
     for env_name in VERIFIED_ENVIRONMENTS:
         env_cfg = snapshot.environments.get(env_name)

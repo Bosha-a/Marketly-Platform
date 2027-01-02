@@ -8,7 +8,7 @@ Because this repository is public, any secret, API key, token, or credential com
 
 Identify which secret was exposed and rotate/revoke it at its provider before doing anything else:
 
-- **`ANTHROPIC_API_KEY`**: Revoke the exposed key in the Anthropic Console, generate a replacement key, and update both the Actions repository secret and the Dependabot repository secret (`ANTHROPIC_API_KEY`).
+- **`GEMINI_API_KEY`**: Revoke the exposed key in Google AI Studio, generate a replacement key, and update both the Actions repository secret and the Dependabot repository secret (`GEMINI_API_KEY`).
 - **`SUPABASE_SERVICE_ROLE_KEY` / `SUPABASE_ANON_KEY` / `SUPABASE_JWT_SECRET`**: Rotate the key/JWT secret in the affected Supabase project (`staging` or `production`) and update the corresponding GitHub Environment and Railway/Vercel secrets.
 - **`DATABASE_URL`**: Rotate the Postgres database password in Supabase and update the affected environment secrets.
 - **`SENTRY_DSN` / Hosting Tokens (Vercel, Railway)**: Revoke and regenerate the affected token/DSN in the provider dashboard and update environment secrets.

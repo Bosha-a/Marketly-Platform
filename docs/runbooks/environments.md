@@ -24,8 +24,8 @@ Marketly El Posts maintains three isolated environments (`development`, `staging
 
 | Secret Name | Scope | Purpose |
 | --- | --- | --- |
-| `ANTHROPIC_API_KEY` | GitHub **Actions** repository secret | Read-only Claude AI code review (`ai-review.yml`) |
-| `ANTHROPIC_API_KEY` | GitHub **Dependabot** repository secret | Enables `ai-review.yml` on weekly Dependabot PRs |
+| `GEMINI_API_KEY` | GitHub **Actions** repository secret | Gemini AI code review (`ai-review.yml`) |
+| `GEMINI_API_KEY` | GitHub **Dependabot** repository secret | Enables `ai-review.yml` on weekly Dependabot PRs |
 | `REPO_SETTINGS_TOKEN` | GitHub **Actions** repository secret | Read-only fine-grained token for the weekly settings verifier (`repo-settings.yml`) |
 
 ### `staging` GitHub Environment Secrets (`main` branch only)
@@ -67,7 +67,7 @@ Marketly El Posts maintains three isolated environments (`development`, `staging
 2. Create `production` Environment with deployment branch policy restricted to `main` and the repository owner added as a **required reviewer**.
 3. Create `provider-contract` Environment with deployment branch policy restricted to `main`, for `.github/workflows/provider-contract.yml` (nightly `03:00 UTC`, `workflow_dispatch`, and `workflow_call`) with `CONTRACT_GEMINI_KEY` and `CONTRACT_OPENAI_KEY`.
 4. Store environment-scoped secrets in their respective GitHub Environments (never as repository-level secrets).
-5. Store `ANTHROPIC_API_KEY` in both **Actions secrets** and **Dependabot secrets**.
+5. Store `GEMINI_API_KEY` in both **Actions secrets** and **Dependabot secrets**.
 
 ### 2. Supabase Projects (`staging` & `production`)
 
