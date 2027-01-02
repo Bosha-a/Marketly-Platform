@@ -1,5 +1,8 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { ResendConfirmationForm } from "./resend-form";
+
+export const metadata: Metadata = { title: "Check your email" };
 
 export default async function CheckEmailPage({
   searchParams,

@@ -41,8 +41,8 @@ describe("AccountPage", () => {
   });
 
   it("shows only known notices", async () => {
-    await renderPage("Your password was updated.");
-    expect(screen.getByRole("status").textContent).toBe("Your password was updated.");
+    await renderPage("Sign-out failed. Try again.");
+    expect(screen.getByRole("status").textContent).toBe("Sign-out failed. Try again.");
     cleanup();
     await renderPage("Call this number");
     expect(screen.queryByRole("status")).toBeNull();

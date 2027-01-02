@@ -20,7 +20,7 @@ from app.errors import REQUEST_MALFORMED, build_error_response, install_error_ha
 from app.generation.runner import JobRunner
 from app.logging import install_redaction
 from app.middleware.request_id import RequestIdMiddleware, UnhandledErrorMiddleware
-from app.middleware.upload_limit import LogoUploadLimitMiddleware
+from app.middleware.upload_limit import BodyLimitMiddleware
 from app.providers import close_http_client, get_adapter, get_registry, open_http_client
 from app.routers.brand_kits import router as brand_kits_router
 from app.routers.content import router as content_router
@@ -118,7 +118,7 @@ def create_app(
     install_redaction()
     resolved = settings if settings is not None else get_settings()
     get_registry(resolved)
-    is_prod = resolved.environment == "production"
+    is_dev = resolved.environment == "development"
     jwks_url = f"{str(resolved.supabase_url).rstrip('/')}/auth/v1/.well-known/jwks.json"
 
     @asynccontextmanager
@@ -143,9 +143,9 @@ def create_app(
     app = FastAPI(
         title="Marketly El Posts API",
         version="0.1.0",
-        docs_url=None if is_prod else "/api/v1/docs",
+        docs_url="/api/v1/docs" if is_dev else None,
         redoc_url=None,
-        openapi_url=None if is_prod else "/api/v1/openapi.json",
+        openapi_url="/api/v1/openapi.json" if is_dev else None,
         swagger_ui_oauth2_redirect_url=None,
         lifespan=lifespan,
     )
@@ -155,8 +155,8 @@ def create_app(
 
     # Starlette runs the last-added middleware outermost. Resulting order, outermost first:
     # RequestIdMiddleware -> CORSMiddleware -> UnhandledErrorMiddleware ->
-    # LogoUploadLimitMiddleware -> routes.
-    app.add_middleware(LogoUploadLimitMiddleware)
+    # BodyLimitMiddleware -> routes.
+    app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(UnhandledErrorMiddleware)
     app.add_middleware(
         EnvelopeCORSMiddleware,

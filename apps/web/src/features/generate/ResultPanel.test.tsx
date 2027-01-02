@@ -170,7 +170,7 @@ describe("ResultPanel", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: /copy/i }));
 
-    expect(await screen.findByText(/couldn.t copy/i)).toBeInTheDocument();
+    expect(await screen.findByLabelText(/blocked copying/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^copied$/i })).not.toBeInTheDocument();
   });
 });

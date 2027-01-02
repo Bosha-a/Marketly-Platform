@@ -30,7 +30,7 @@ async def list_credentials(
 @router.put(
     "/{provider}",
     response_model=CredentialStatus,
-    responses=error_responses(400, 401, 404, 422, 502),
+    responses=error_responses(400, 401, 404, 422, 429, 502),
 )
 async def put_credential(
     provider: Provider,
@@ -45,7 +45,7 @@ async def put_credential(
 @router.post(
     "/{provider}/verify",
     response_model=CredentialStatus,
-    responses=error_responses(401, 404, 409, 502),
+    responses=error_responses(401, 404, 409, 429, 502),
 )
 async def verify_credential(
     provider: Provider,

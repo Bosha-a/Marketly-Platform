@@ -3,6 +3,8 @@
 import Link from "next/link";
 import React, { useEffect, useState } from "react";
 import type { components } from "@marketly/api-client";
+import { CopyButton } from "@/components/CopyButton";
+import { errorText } from "@/lib/errors";
 import { formatForCopy } from "@/lib/content/formatForCopy";
 import { CaptionEditor } from "./CaptionEditor";
 import { DeleteContentDialog } from "./DeleteContentDialog";
@@ -69,7 +71,6 @@ export function ItemView({
     deleteError,
     resetDeleteError,
   } = useContentItem(activeContentId, { client });
-  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [regenOpen, setRegenOpen] = useState(false);
   const [regenInitialScope, setRegenInitialScope] = useState<
@@ -104,7 +105,7 @@ export function ItemView({
   if (isError) {
     return (
       <div role="alert" className="grid justify-items-start gap-3 rounded-lg bg-error-bg p-4">
-        <p>{error?.message ?? "Could not load content item."}</p>
+        <p>{errorText(error)}</p>
         <button type="button" onClick={() => void refetch()}>
           Retry
         </button>
@@ -151,7 +152,6 @@ export function ItemView({
     overlayAvailable;
 
   function handleSelectVersion(nextId: string) {
-    setCopyState("idle");
     setDeleteDialogOpen(false);
     setRegenOpen(false);
     setReadyVersionId(null);
@@ -159,16 +159,6 @@ export function ItemView({
       onSelectVersion(nextId);
     } else {
       setActiveContentId(nextId);
-    }
-  }
-
-  async function handleCopy() {
-    const text = formatForCopy(content.caption, content.hashtags, content.platform);
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopyState("copied");
-    } catch {
-      setCopyState("failed");
     }
   }
 
@@ -230,12 +220,9 @@ export function ItemView({
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={() => void handleCopy()}>
-          {copyState === "copied" ? "Copied" : "Copy"}
-        </button>
-        <span role="status">
-          {copyState === "failed" ? "Copy failed. Select the caption and copy it manually." : ""}
-        </span>
+        <CopyButton
+          text={formatForCopy(content.caption, content.hashtags, content.platform)}
+        />
 
         <button
           type="button"
@@ -330,7 +317,7 @@ export function ItemView({
         createdAt={content.created_at}
         captionPreview={previewOf(content.caption)}
         isDeleting={isDeleting}
-        errorMessage={deleteError?.message ?? null}
+        errorMessage={deleteError ? errorText(deleteError) : null}
         onCancel={() => setDeleteDialogOpen(false)}
         onConfirm={() => {
           void deleteItem(content.id)

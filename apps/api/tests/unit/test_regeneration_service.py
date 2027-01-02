@@ -124,6 +124,7 @@ class _StubRepo:
     existing_by_key: dict[str, Any] | None = None
     start_result: StartResult | None = None
     calls: list[str] = field(default_factory=list)
+    storage_full: bool = False
     captured_rows: list[dict[str, Any]] = field(default_factory=list)
     captured_hashes: list[str] = field(default_factory=list)
 
@@ -134,6 +135,9 @@ class _StubRepo:
     async def find_by_key(self, idem_key: str) -> dict[str, Any] | None:
         self.calls.append(f"find_by_key:{idem_key}")
         return self.existing_by_key
+
+    async def image_storage_full(self) -> bool:
+        return self.storage_full
 
     async def start(
         self,

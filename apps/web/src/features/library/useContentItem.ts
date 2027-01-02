@@ -11,6 +11,7 @@ import { useState } from "react";
 import type { ApiError, components } from "@marketly/api-client";
 
 import { api } from "@/lib/api";
+import { errorText, unwrap } from "@/lib/errors";
 import { previewOf } from "./display";
 import { type ContentPage, contentKeys, SIGNED_URL_REFRESH_MS } from "./useLibrary";
 
@@ -131,10 +132,7 @@ export function useContentItem(contentId: string, options: UseContentItemOptions
       if (res.error?.error.code === "content.not_found") {
         return null;
       }
-      if (res.error || !res.data) {
-        throw new Error(res.error?.error.message ?? "Could not load content item.");
-      }
-      return res.data;
+      return unwrap(res);
     },
   });
 
@@ -149,9 +147,13 @@ export function useContentItem(contentId: string, options: UseContentItemOptions
       if (res.error || !res.data) {
         const fields = res.error?.error.details?.fields as Record<string, string> | undefined;
         const fieldMsg = fields?.caption ?? fields?.request;
-        throw new ContentPatchError(res.error?.error.message ?? "Could not update post.", fieldMsg);
+        try {
+          unwrap(res);
+        } catch (error) {
+          throw new ContentPatchError(errorText(error), fieldMsg);
+        }
       }
-      return res.data;
+      return res.data!;
     },
     onSuccess: async (updated) => {
       // A refetch that started before the save would put the old caption back.
@@ -172,10 +174,7 @@ export function useContentItem(contentId: string, options: UseContentItemOptions
         params: { path: { content_id: targetId } },
         body: { is_favorite: isFavorite },
       });
-      if (res.error || !res.data) {
-        throw new Error(res.error?.error.message ?? "Could not update favorite.");
-      }
-      return res.data;
+      return unwrap(res);
     },
     onMutate: async ({ targetId, isFavorite }) => {
       setFavoriteErrors((prev) => {
@@ -194,7 +193,7 @@ export function useContentItem(contentId: string, options: UseContentItemOptions
       // Roll back only this item. Restoring a whole-cache snapshot would also undo other
       // items' favorites or edits that succeeded in the meantime.
       setFavoriteEverywhere(queryClient, targetId, !isFavorite);
-      setFavoriteErrors((prev) => ({ ...prev, [targetId]: err.message }));
+      setFavoriteErrors((prev) => ({ ...prev, [targetId]: errorText(err) }));
     },
     // Only the flag: the rest of this response may be older than what is on screen.
     onSuccess: (updated, { targetId }) =>
@@ -209,7 +208,7 @@ export function useContentItem(contentId: string, options: UseContentItemOptions
       });
       // Already gone (another tab, or a retry after a lost response) is what the user wanted.
       if (res.error && res.error.error.code !== "content.not_found") {
-        throw new Error(res.error.error.message ?? "Could not delete post.");
+        unwrap({ error: res.error });
       }
     },
     onSuccess: async (_data, targetId) => {

@@ -96,6 +96,14 @@ class CredentialStore:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
 
+    async def admit_check(self, user_id: UUID) -> int:
+        """Count one key check. Returns 0 when allowed, else the seconds to wait."""
+        pool = await get_pool(self._settings)
+        async with pool.acquire() as conn, conn.transaction():
+            await conn.execute("set local role service_role")
+            wait_s = await conn.fetchval("select private.admit_credential_check($1)", user_id)
+        return int(wait_s)
+
     async def save(
         self,
         user_id: UUID,

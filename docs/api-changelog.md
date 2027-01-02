@@ -81,3 +81,10 @@ CI enforces that any pull request modifying `packages/api-client/openapi.json` a
 - **changed**: `PATCH /api/v1/content/{content_id}` counts the caption plus its hashtags, in UTF-16 units, against the platform limit, as generation does. An edit that fits only without its hashtags now returns `422 validation.failed` with `details.fields.caption`.
 - **changed**: a blank caption in `PATCH /api/v1/content/{content_id}` is reported under `details.fields.caption` instead of `details.fields.body`.
 - **changed**: `PATCH /api/v1/content/{content_id}` returns `200` with `image_url` and `download_url` set to `null` when the change is saved but the image links can't be signed, instead of `500`.
+
+## 2027-01-02
+
+- **added**: `PUT /api/v1/credentials/{provider}` and `POST /api/v1/credentials/{provider}/verify` return `429 rate_limited.per_minute` with `Retry-After` and `details.retry_after_s` after 10 key checks in a minute (both operations count together).
+- **added**: `POST /api/v1/generations` and `POST /api/v1/content/{content_id}/regenerate` return `409 storage.limit_reached` when an image is requested and the user already stores 1 GB of images.
+- **changed**: every request body is limited to 512 KB (`413 request.too_large`), checked before sign-in. Logo uploads keep their 6 MB limit (`413 asset.too_large`).
+- **changed**: `/api/v1/docs` and `/api/v1/openapi.json` are served in development only (previously also staging).

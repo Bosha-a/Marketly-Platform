@@ -85,19 +85,21 @@ select throws_ok(
   '42501', null, 'user B cannot upload directly to brand-assets under own prefix'
 );
 
--- B can upload under B's own prefix in generated-images, but cannot rename that object into A's prefix.
-select lives_ok(
-  format($q$insert into storage.objects (bucket_id, name) values ('generated-images', %L)$q$, :'user_b' || '/own.png'),
-  'user B can upload under own prefix in generated-images'
-);
+-- B has no running generation, so B can't upload even under B's own prefix, and can't rename files.
 select throws_ok(
-  format(
-    $q$update storage.objects set name = %L where bucket_id = 'generated-images' and name = %L$q$,
-    :'user_a' || '/planted.png',
-    :'user_b' || '/own.png'
-  ),
-  '42501', null, 'user B cannot move own object into A prefix'
+  format($q$insert into storage.objects (bucket_id, name) values ('generated-images', %L)$q$, :'user_b' || '/own.png'),
+  '42501', null, 'user B cannot upload to generated-images without a running generation'
 );
+select pg_temp.reset_role();
+insert into storage.objects (bucket_id, name, owner)
+values ('generated-images', :'user_b' || '/own.png', :'user_b'::uuid);
+select pg_temp.authenticate_as(:'user_b'::uuid);
+with moved as (
+  update storage.objects set name = :'user_a' || '/planted.png'
+  where bucket_id = 'generated-images' and name = :'user_b' || '/own.png'
+  returning 1
+)
+select is((select count(*)::int from moved), 0, 'user B cannot move own object into A prefix');
 
 select pg_temp.reset_role();
 select set_config('storage.allow_delete_query', 'true', true);

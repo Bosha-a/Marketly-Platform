@@ -6,6 +6,8 @@ import {
 import { validatePublicEnv } from "./src/lib/env-schema.mjs";
 
 const securityHeaders = [
+  // Browsers ignore this over plain http, so local development is unaffected.
+  { key: "Strict-Transport-Security", value: "max-age=31536000" },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
@@ -27,6 +29,7 @@ export default function nextConfig(phase) {
   }
 
   return {
+    poweredByHeader: false,
     async headers() {
       return [
         {

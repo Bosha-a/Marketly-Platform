@@ -11,10 +11,10 @@ import { ProfileMenu } from "./ProfileMenu";
 import { RecentPosts } from "./RecentPosts";
 import { ThemeToggle } from "./ThemeToggle";
 
-// Only sections whose pages exist. Brand Kits joins with feature 008's screens.
 const SECTIONS = [
   { href: "/generate", label: "Generate" },
   { href: "/library", label: "Library" },
+  { href: "/brand-kits", label: "Brand Kits" },
 ];
 
 const NewPostContext = createContext(0);

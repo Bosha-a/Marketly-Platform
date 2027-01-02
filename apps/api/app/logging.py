@@ -13,6 +13,7 @@ _STATIC_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"eyJ[\w-]+\.[\w-]+\.[\w-]*"),
     re.compile(r"sk-[A-Za-z0-9_\-]{16,}"),
     re.compile(r"AIza[0-9A-Za-z_\-]{35}"),
+    re.compile(r"AQ\.[0-9A-Za-z_\-]{20,}"),
 )
 
 _registered_secrets: ContextVar[frozenset[str]] = ContextVar(

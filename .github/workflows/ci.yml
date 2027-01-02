@@ -99,6 +99,78 @@ jobs:
           NEXT_PUBLIC_API_URL: http://127.0.0.1:8000
         run: pnpm --filter web build
 
+  # Real browser checks: accessibility, keyboard only, screen sizes and content security policy.
+  # Uses a throwaway local Supabase and the test AI provider; no secret is needed.
+  e2e:
+    needs: changes
+    if: >-
+      needs.changes.outputs.web == 'true' || needs.changes.outputs.api == 'true' ||
+      needs.changes.outputs.db == 'true' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: "3.6.0"
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install dependencies and the browser
+        run: |
+          pnpm install --frozen-lockfile
+          uv sync --frozen --directory apps/api
+          pnpm --filter web exec playwright install --with-deps --only-shell chromium
+
+      - name: Start Supabase and configure both apps
+        run: |
+          supabase start
+          eval "$(supabase status -o env)"
+          cat <<EOF > apps/api/.env
+          ENVIRONMENT=development
+          SUPABASE_URL=${API_URL}
+          SUPABASE_ANON_KEY=${ANON_KEY}
+          SUPABASE_SERVICE_ROLE_KEY=${SERVICE_ROLE_KEY}
+          DATABASE_URL=${DB_URL}
+          CORS_ORIGINS=http://localhost:3000
+          EOF
+          cat <<EOF > apps/web/.env.local
+          NEXT_PUBLIC_SUPABASE_URL=${API_URL}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY=${ANON_KEY}
+          NEXT_PUBLIC_API_URL=http://127.0.0.1:8000
+          EOF
+
+      - name: Build web app
+        run: pnpm --filter web build
+
+      - name: Run browser checks
+        run: pnpm --filter web e2e
+
+      - name: Upload the report of a failed run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-report
+          path: apps/web/playwright-report/
+          if-no-files-found: ignore
+          retention-days: 7
+
   api:
     needs: changes
     if: needs.changes.outputs.api == 'true' || github.event_name == 'push'
@@ -324,6 +396,7 @@ jobs:
     needs:
       - changes
       - web
+      - e2e
       - api
       - api-integration
       - db
@@ -338,6 +411,7 @@ jobs:
           results=(
             "${{ needs.changes.result }}"
             "${{ needs.web.result }}"
+            "${{ needs.e2e.result }}"
             "${{ needs.api.result }}"
             "${{ needs.api-integration.result }}"
             "${{ needs.db.result }}"

@@ -173,7 +173,7 @@ describe("ItemView", () => {
     renderWithQuery(<ItemView contentId={detail.id} client={client} />);
 
     expect(screen.getByRole("status")).toBeInTheDocument();
-    expect(await screen.findByRole("alert")).toHaveTextContent("Temporary failure");
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Something went wrong\. Try again\..*Reference: \S+/);
 
     fireEvent.click(screen.getByRole("button", { name: /retry/i }));
 
@@ -192,7 +192,7 @@ describe("ItemView", () => {
 
     writeTextMock.mockRejectedValueOnce(new Error("Denied"));
     fireEvent.click(screen.getByRole("button", { name: /copy|copied/i }));
-    expect(await screen.findByText(/copy failed/i)).toBeInTheDocument();
+    expect(await screen.findByLabelText(/blocked copying/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /revert/i }));
     await waitFor(() => {
@@ -253,7 +253,7 @@ describe("ItemView", () => {
     expect(dialog).toHaveTextContent(/instagram/i);
 
     fireEvent.click(screen.getByRole("button", { name: /confirm delete/i }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Could not delete post.");
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Something went wrong\. Try again\. Reference: 88888888/);
     expect(onDeleted).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: /confirm delete/i }));

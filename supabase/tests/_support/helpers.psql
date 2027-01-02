@@ -83,3 +83,15 @@ begin
   perform set_config('request.jwt.claims', '', true);
 end;
 $$;
+
+-- Clients can't insert generations or content_items themselves (058). Suites that test what lies
+-- behind that guard (RLS, foreign keys, checks) open it for their transaction.
+create or replace function pg_temp.allow_client_inserts()
+returns void
+language plpgsql
+as $$
+begin
+  perform set_config('app.generation_admission', 'on', true);
+  perform set_config('app.generation_finish', 'on', true);
+end;
+$$;

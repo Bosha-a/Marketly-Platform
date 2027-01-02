@@ -31,6 +31,7 @@ def test_normalize_trims_surrounding_whitespace() -> None:
         (Provider.OPENAI, _openai_key("sk-proj-", "0123456789abcdefghij")),
         (Provider.OPENAI, _openai_key("sk-svcacct-", "0123456789abcdefghij")),
         (Provider.GEMINI, _gemini_key()),
+        (Provider.GEMINI, "AQ" + ".Ab8" + ("1234567890" * 4)),
     ],
 )
 def test_check_format_accepts_valid_provider_patterns(

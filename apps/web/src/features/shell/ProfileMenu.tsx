@@ -57,7 +57,7 @@ export function ProfileMenu({ email }: { email: string | null }) {
           <p className="border-b border-line px-3 pb-2 pt-1 text-sm text-ink-soft">{email}</p>
         )}
         <Link
-          href="/settings/account"
+          href="/settings/api-keys"
           className="nav-link mt-1"
           onClick={() => setOpen(false)}
         >

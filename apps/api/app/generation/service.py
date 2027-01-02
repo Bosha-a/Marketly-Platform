@@ -27,6 +27,8 @@ from app.errors import (
     RATE_LIMITED_CONCURRENT,
     RATE_LIMITED_CONCURRENT_MESSAGE,
     RATE_LIMITED_PER_MINUTE,
+    STORAGE_LIMIT_REACHED,
+    STORAGE_LIMIT_REACHED_MESSAGE,
     VALIDATION_FAILED,
     ApiError,
     not_found,
@@ -165,6 +167,7 @@ class GenerationService:
                     message=BRAND_KIT_LOGO_MISSING_MESSAGE,
                     details={"logo": kind},
                 )
+        await self._require_image_storage(req.output)
         stored_key = await self._credentials.get_key_for_job(self._user.id, selection.provider)
 
         row_payload: dict[str, Any] = {
@@ -235,6 +238,7 @@ class GenerationService:
                     message=BRAND_KIT_LOGO_MISSING_MESSAGE,
                     details={"logo": kind},
                 )
+        await self._require_image_storage(output_mode)
         stored_key = await self._credentials.get_key_for_job(self._user.id, selection.provider)
 
         row_payload: dict[str, Any] = {
@@ -293,6 +297,15 @@ class GenerationService:
         if not self._needs_dispatch(existing):
             return _to_out(existing), True
         return None
+
+    async def _require_image_storage(self, output: str) -> None:
+        """Refuse before the provider is paid for an image that couldn't be saved."""
+        if output == "caption_and_image" and await self._repo.image_storage_full():
+            raise ApiError(
+                status=409,
+                code=STORAGE_LIMIT_REACHED,
+                message=STORAGE_LIMIT_REACHED_MESSAGE,
+            )
 
     def _require_token_lifetime(self) -> None:
         remaining_s = (self._user.expires_at - datetime.now(UTC)).total_seconds()

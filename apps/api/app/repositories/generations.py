@@ -91,6 +91,11 @@ class GenerationRepo:
 
         return StartResult(outcome=outcome)
 
+    async def image_storage_full(self) -> bool:
+        """True when the caller has used their whole image storage allowance."""
+        resp = await self._db.rpc("image_storage_full").execute()
+        return bool(resp.data)
+
     async def source_for(self, content_id: UUID) -> dict[str, Any] | None:
         """Fetch a source content item and its generation under the caller's token, or None."""
         resp = await (

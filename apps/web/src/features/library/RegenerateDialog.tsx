@@ -1,9 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import type { components } from "@marketly/api-client";
+import { Dialog } from "@/components/Dialog";
+import { errorText } from "@/lib/errors";
 
+import { BrandKitSelect } from "@/features/brand-kits/BrandKitSelect";
 import { LogoOverlayPicker } from "@/features/generate/LogoOverlayPicker";
 import { ModelPicker } from "@/features/generate/ModelPicker";
 import { ProgressPanel } from "@/features/generate/ProgressPanel";
@@ -61,7 +64,6 @@ export function RegenerateDialog({
   onCancel,
   onSuccess,
 }: RegenerateDialogProps) {
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
   const defaultScope: RegenerateScope =
     initialScope ?? (defaults.image_model ? "both" : "caption");
 
@@ -103,24 +105,6 @@ export function RegenerateDialog({
     setImageModel(defaults.image_model ?? "");
     setLogoOverlay(nextScope === "caption" ? null : (defaults.logo_overlay ?? null));
     reset();
-
-    const previouslyFocused =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) {
-      if (typeof dialog.showModal === "function") {
-        dialog.showModal();
-      } else {
-        dialog.setAttribute("open", "");
-      }
-    }
-
-    return () => {
-      if (dialog && typeof dialog.close === "function" && dialog.open) {
-        dialog.close();
-      }
-      previouslyFocused?.focus();
-    };
     // Reset only when opening/closing the dialog or targeting another item.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, contentId, initialScope, lockedRetry]);
@@ -198,15 +182,6 @@ export function RegenerateDialog({
     });
   }
 
-  function handleKeyDown(e: React.KeyboardEvent<HTMLDialogElement>) {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      if (!isSubmitting) {
-        onCancel();
-      }
-    }
-  }
-
   const fieldErrors =
     submitError?.details && typeof submitError.details.fields === "object"
       ? (submitError.details.fields as Record<string, string>)
@@ -218,21 +193,11 @@ export function RegenerateDialog({
       : null;
 
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby="regenerate-dialog-title"
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!isSubmitting) {
-          onCancel();
-        }
-      }}
-      onKeyDown={handleKeyDown}
+    <Dialog
+      title={lockedRetry ? "Retry image" : "Regenerate post"}
+      busy={isSubmitting}
+      onClose={onCancel}
     >
-      <h2 id="regenerate-dialog-title" className="mb-4">
-        {lockedRetry ? "Retry image" : "Regenerate post"}
-      </h2>
-
       {isLoadingSetup && <p role="status">Loading regeneration options…</p>}
       {setupError && <p role="alert">{setupError}</p>}
 
@@ -278,25 +243,15 @@ export function RegenerateDialog({
                 ))}
               </fieldset>
 
-              <div className="grid gap-1">
-                <label htmlFor="regenerate-brand-kit">Brand Kit</label>
-                <select
-                  id="regenerate-brand-kit"
-                  required
-                  value={brandKitId}
-                  onChange={(e) => handleBrandKitChange(e.target.value)}
-                >
-                  <option value="">Choose a Brand Kit</option>
-                  {brandKits.map((kit) => (
-                    <option key={kit.id} value={kit.id}>
-                      {kit.name}
-                    </option>
-                  ))}
-                </select>
-                {defaults.brand_kit_id === null && (
-                  <p role="alert">The original Brand Kit was deleted. Choose one.</p>
-                )}
-              </div>
+              <BrandKitSelect
+                id="regenerate-brand-kit"
+                kits={brandKits}
+                value={brandKitId}
+                onChange={handleBrandKitChange}
+              />
+              {defaults.brand_kit_id === null && (
+                <p role="alert">The original Brand Kit was deleted. Choose one.</p>
+              )}
 
               <ModelPicker
                 models={models}
@@ -369,7 +324,14 @@ export function RegenerateDialog({
             </>
           )}
 
-          {submitError && <p role="alert">{submitError.message}</p>}
+          {submitError && (
+            <div role="alert">
+              <p>{submitError.message}</p>
+              {submitError.request_id && (
+                <p className="select-all text-sm">Reference: {submitError.request_id}</p>
+              )}
+            </div>
+          )}
 
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" onClick={onCancel} disabled={isSubmitting}>
@@ -385,13 +347,13 @@ export function RegenerateDialog({
       {inProgress && (
         <div className="grid gap-4">
           {isPolling && !generation && <p role="status">Starting…</p>}
-          {pollError && <p role="alert">{pollError.message}</p>}
+          {pollError && <p role="alert">{errorText(pollError)}</p>}
           {generation && (
             <ProgressPanel
               generation={generation}
               timedOut={timedOut}
               isCanceling={isCanceling}
-              cancelError={cancelError?.message ?? null}
+              cancelError={cancelError ? errorText(cancelError) : null}
               onCancel={cancel}
             />
           )}
@@ -407,6 +369,6 @@ export function RegenerateDialog({
           </div>
         </div>
       )}
-    </dialog>
+    </Dialog>
   );
 }

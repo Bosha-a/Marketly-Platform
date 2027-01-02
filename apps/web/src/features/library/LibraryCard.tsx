@@ -59,7 +59,7 @@ export function LibraryCard({
       <div className="flex flex-wrap items-center gap-1">
         <Link
           href={`/library/${item.id}`}
-          aria-label={`Open ${postName}`}
+          aria-label={`Open post: ${postName}`}
           className="mr-auto py-2"
         >
           Open post

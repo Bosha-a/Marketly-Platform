@@ -179,3 +179,7 @@ graphify-out/
 # CI must never depend on files in specs/: shared contracts live in .github/.
 # ---------------------------------------------------------------------------
 specs/
+
+# Playwright
+apps/web/test-results/
+apps/web/playwright-report/

@@ -39,19 +39,19 @@ with upd_own as (
 )
 select is((select count(*)::int from upd_own), 0, 'user A cannot update own object in brand-assets');
 
--- Authenticated user A: generated-images owner writes still work
-select lives_ok(
+-- Authenticated user A: generated-images accepts files only for a running generation (058)
+select throws_ok(
   format($q$insert into storage.objects (bucket_id, name) values ('generated-images', %L)$q$, :'user_a' || '/' || :'gen_a' || '/new.png'),
-  'user A can still insert under own prefix in generated-images'
+  '42501', null, 'user A cannot insert into generated-images without a running generation'
 );
 
 with upd_gen as (
   update storage.objects
   set metadata = '{"ok":true}'::jsonb
-  where bucket_id = 'generated-images' and name = :'user_a' || '/' || :'gen_a' || '/new.png'
+  where bucket_id = 'generated-images' and name like :'user_a' || '/%'
   returning 1
 )
-select is((select count(*)::int from upd_gen), 1, 'user A can still update own object in generated-images');
+select is((select count(*)::int from upd_gen), 0, 'user A cannot update own object in generated-images');
 
 select pg_temp.reset_role();
 select set_config('storage.allow_delete_query', 'true', true);
@@ -66,7 +66,7 @@ select is((select count(*)::int from del_own_asset), 0, 'user A cannot delete ow
 
 with del_own_gen as (
   delete from storage.objects
-  where bucket_id = 'generated-images' and name = :'user_a' || '/' || :'gen_a' || '/new.png'
+  where bucket_id = 'generated-images' and name = :'user_a' || '/' || :'gen_a' || '/' || :'content_a' || '.png'
   returning 1
 )
 select is((select count(*)::int from del_own_gen), 1, 'user A can still delete own object in generated-images');

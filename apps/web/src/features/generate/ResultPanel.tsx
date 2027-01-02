@@ -2,10 +2,12 @@
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import React, { useState } from "react";
+import React from "react";
 import type { ApiError, components } from "@marketly/api-client";
 
+import { CopyButton } from "@/components/CopyButton";
 import { api } from "@/lib/api";
+import { errorText, unwrap } from "@/lib/errors";
 import { formatForCopy } from "@/lib/content/formatForCopy";
 
 type ContentItemOut = components["schemas"]["ContentItemOut"];
@@ -26,7 +28,6 @@ export interface ResultPanelProps {
 export function ResultPanel({ generation, client }: ResultPanelProps) {
   const apiClient = client ?? (api as unknown as ContentApiClient);
   const contentId = generation.content_id;
-  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
 
   const query = useQuery<ContentItemOut, Error>({
     queryKey: ["content", contentId],
@@ -38,10 +39,7 @@ export function ResultPanel({ generation, client }: ResultPanelProps) {
       const res = await apiClient.GET("/api/v1/content/{content_id}", {
         params: { path: { content_id: contentId } },
       });
-      if (res.error || !res.data) {
-        throw new Error(res.error?.error.message ?? "Could not load generated content.");
-      }
-      return res.data;
+      return unwrap(res);
     },
   });
 
@@ -54,22 +52,11 @@ export function ResultPanel({ generation, client }: ResultPanelProps) {
   }
 
   if (query.error || !query.data) {
-    return <p role="alert">{query.error?.message ?? "Could not load generated content."}</p>;
+    return <p role="alert">{errorText(query.error)}</p>;
   }
 
   const content = query.data;
   const isPartial = generation.status === "partially_succeeded";
-
-  async function handleCopy() {
-    const text = formatForCopy(content.caption, content.hashtags, content.platform);
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopyState("copied");
-    } catch {
-      // Clipboard access can be denied (permissions, insecure context, unfocused document).
-      setCopyState("failed");
-    }
-  }
 
   return (
     <section aria-label="Generated result" className="grid gap-4">
@@ -108,12 +95,9 @@ export function ResultPanel({ generation, client }: ResultPanelProps) {
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={handleCopy}>
-          {copyState === "copied" ? "Copied" : "Copy"}
-        </button>
-        {copyState === "failed" && (
-          <span role="status">Couldn&apos;t copy. Select the caption and copy it manually.</span>
-        )}
+        <CopyButton
+          text={formatForCopy(content.caption, content.hashtags, content.platform)}
+        />
 
         <Link href={`/library/${content.id}`} className="btn">
           Open in library

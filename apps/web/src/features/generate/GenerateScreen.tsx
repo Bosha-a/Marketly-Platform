@@ -4,10 +4,12 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import React, { useEffect, useState } from "react";
 import type { components } from "@marketly/api-client";
 import { ErrorNotice } from "@/components/ErrorNotice";
+import { Checklist } from "@/features/onboarding/Checklist";
 import { contentKeys } from "@/features/library/useLibrary";
+import { refreshModelsAfter } from "@/features/models/useModels";
 import { useNewPostKey } from "@/features/shell/AppShell";
 import { api } from "@/lib/api";
-import { unwrap } from "@/lib/errors";
+import { errorText, unwrap } from "@/lib/errors";
 import { GenerateForm } from "./GenerateForm";
 import { PROVIDER_LABELS } from "./nextSteps";
 import { ProgressPanel } from "./ProgressPanel";
@@ -76,62 +78,66 @@ function GenerateWorkspace() {
       : undefined;
 
   return (
-    <div className="grid items-start gap-12 shell:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] shell:gap-16">
-      <GenerateForm
-        brandKits={setup.brandKits ?? []}
-        credentials={credentials}
-        models={models}
-        isLoading={setup.isLoading}
+    <>
+      <Checklist />
+      <div className="grid items-start gap-12 shell:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] shell:gap-16">
+        <GenerateForm
+          brandKits={setup.brandKits ?? []}
+          credentials={credentials}
+          models={models}
+          isLoading={setup.isLoading}
+          onRefused={(code) => refreshModelsAfter(queryClient, code)}
         onSubmitted={(created, request) => {
-          switchProvider.reset();
-          setActive({ id: created.id, request });
-        }}
-      />
+            switchProvider.reset();
+            setActive({ id: created.id, request });
+          }}
+        />
 
-      {active && (
-        <section aria-labelledby="your-post-title" className="grid gap-4">
-          <h2 id="your-post-title">Your post</h2>
-          {generation ? (
-            <>
-              <ProgressPanel
-                generation={generation}
-                timedOut={timedOut}
-                isCanceling={isCanceling}
-                cancelError={cancelError?.message ?? null}
-                onCancel={cancel}
-                alternativeProvider={
-                  alternative
-                    ? {
-                        provider: alternative.provider,
-                        label: PROVIDER_LABELS[alternative.provider],
-                        onOpenSwitch: () => setSwitchOpen(true),
-                      }
-                    : null
-                }
-              />
-              <ResultPanel generation={generation} />
-              <SwitchProviderDialog
-                open={switchOpen}
-                currentProvider={generation.provider}
-                output={output}
-                credentials={credentials}
-                models={models}
-                onClose={() => setSwitchOpen(false)}
-                onConfirm={(selection) => {
-                  setSwitchOpen(false);
-                  switchProvider.mutate(selection);
-                }}
-              />
-            </>
-          ) : error ? (
-            <ErrorNotice error={error} />
-          ) : (
-            <p role="status">Starting…</p>
-          )}
-          {switchProvider.isPending && <p role="status">Switching provider…</p>}
-          {switchProvider.error && <ErrorNotice error={switchProvider.error} />}
-        </section>
-      )}
-    </div>
+        {active && (
+          <section aria-labelledby="your-post-title" className="grid gap-4">
+            <h2 id="your-post-title">Your post</h2>
+            {generation ? (
+              <>
+                <ProgressPanel
+                  generation={generation}
+                  timedOut={timedOut}
+                  isCanceling={isCanceling}
+                  cancelError={cancelError ? errorText(cancelError) : null}
+                  onCancel={cancel}
+                  alternativeProvider={
+                    alternative
+                      ? {
+                          provider: alternative.provider,
+                          label: PROVIDER_LABELS[alternative.provider],
+                          onOpenSwitch: () => setSwitchOpen(true),
+                        }
+                      : null
+                  }
+                />
+                <ResultPanel generation={generation} />
+                <SwitchProviderDialog
+                  open={switchOpen}
+                  currentProvider={generation.provider}
+                  output={output}
+                  credentials={credentials}
+                  models={models}
+                  onClose={() => setSwitchOpen(false)}
+                  onConfirm={(selection) => {
+                    setSwitchOpen(false);
+                    switchProvider.mutate(selection);
+                  }}
+                />
+              </>
+            ) : error ? (
+              <ErrorNotice error={error} />
+            ) : (
+              <p role="status">Starting…</p>
+            )}
+            {switchProvider.isPending && <p role="status">Switching provider…</p>}
+            {switchProvider.error && <ErrorNotice error={switchProvider.error} />}
+          </section>
+        )}
+      </div>
+    </>
   );
 }

@@ -207,5 +207,7 @@ export async function updatePassword(
     return { formError: "Could not update your password. Request a new reset link." };
   }
 
-  redirect("/settings/account?message=Your%20password%20was%20updated.");
+  // End the link's session, so a reset link can't leave someone signed in to another account.
+  await supabase.auth.signOut({ scope: "local" });
+  redirect("/sign-in?message=Your%20password%20was%20updated.%20Sign%20in%20with%20it.");
 }

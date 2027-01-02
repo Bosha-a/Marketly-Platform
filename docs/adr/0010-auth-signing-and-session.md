@@ -32,8 +32,11 @@ Marketly El Posts uses Supabase Auth for email/password authentication (Constitu
 
 - **No token-minting secret in the API**: Under `jwks` mode, the API holds only public verification keys; key rotation in Supabase Auth requires no API redeployment.
 - **No per-request Auth network call**: Cached JWKS verification runs locally in-process (< 5 ms target).
-- **Accepted v1 cookie trade-off**: Session cookies managed by `@supabase/ssr` are readable by browser JS (not `HttpOnly`) so cross-origin API requests can send `Authorization: Bearer` without credentialed CORS; mitigated by React escaping, no third-party scripts in v1, 1-hour access-token TTL, and refresh-token rotation.
-- **Stateless access-token lifetime**: After sign-out (`scope: "local"`), an already-issued access token remains valid at the API until `exp` (at most 1 hour).
+- **Accepted v1 cookie trade-off**: Session cookies managed by `@supabase/ssr` are readable by browser JS (not `HttpOnly`) so cross-origin API requests can send `Authorization: Bearer` without credentialed CORS; mitigated by React escaping, no third-party scripts in v1, 15-minute access-token TTL, and refresh-token rotation.
+- **Stateless access-token lifetime**: After sign-out (`scope: "local"`), an already-issued access token remains valid at the API until `exp` (at most 15 minutes, `jwt_expiry` = 900). The same applies to other devices after a password change.
+- **Email links need a button press (2027-01-02)**: opening `/auth/confirm` uses nothing. Confirming an email doesn't sign the browser in, and a password reset ends its session, so a link from someone else can't leave a visitor in that person's account.
+- **Passwords**: at least 10 characters with a letter and a number. Changing one needs the current password, except through a reset link.
+- **Two-step sign-in is not in v1**: it needs recovery codes and a support address first, or users could be locked out.
 
 ## Alternatives Considered
 

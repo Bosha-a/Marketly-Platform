@@ -11,6 +11,7 @@ import {
   withSuppressAuthRedirect,
 } from "@/lib/api";
 import { type GenerationApiClient, useGeneration } from "@/features/generate/useGeneration";
+import { refreshModelsAfter } from "@/features/models/useModels";
 import { contentKeys } from "./useLibrary";
 
 export type GenerationOut = components["schemas"]["GenerationOut"];
@@ -122,12 +123,13 @@ export function useRegenerate(
           return null;
         }
         if (res.error || !res.data) {
+          refreshModelsAfter(queryClient, res.error?.error.code ?? "");
           setSubmitError(
             res.error?.error ?? {
               code: "internal.error",
               message: "Could not start regeneration.",
               details: {},
-              request_id: "00000000-0000-0000-0000-000000000000",
+              request_id: "",
             },
           );
           return null;
@@ -138,7 +140,7 @@ export function useRegenerate(
         setIsSubmitting(false);
       }
     },
-    [apiClient, contentId, getKey],
+    [apiClient, contentId, getKey, queryClient],
   );
 
   const polled = useGeneration(generationId, { client: apiClient });

@@ -93,7 +93,7 @@ describe("AppShell", () => {
     expect(button.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("user@example.com")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Settings" }).getAttribute("href")).toBe(
-      "/settings/account",
+      "/settings/api-keys",
     );
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();

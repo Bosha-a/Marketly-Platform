@@ -1,7 +1,9 @@
 "use client";
 
 import React, { useState } from "react";
-import { useBrandKits } from "@/features/generate/useSetup";
+import { useBrandKits } from "@/features/brand-kits/useBrandKits";
+import { Checklist } from "@/features/onboarding/Checklist";
+import { errorText } from "@/lib/errors";
 import { DeleteContentDialog } from "./DeleteContentDialog";
 import { LibraryFilters } from "./LibraryFilters";
 import { LibraryGrid } from "./LibraryGrid";
@@ -18,6 +20,8 @@ export function LibraryScreen() {
   return (
     <>
       <h1 className="mb-6">Library</h1>
+      {/* When the library itself fails, its own error is enough. */}
+      {!library.isError && <Checklist />}
       <LibraryFilters
         filters={library.filters}
         kits={brandKits.data ?? []}
@@ -27,10 +31,10 @@ export function LibraryScreen() {
         items={library.items}
         isLoading={library.isLoading}
         isError={library.isError}
-        errorMessage={library.error?.message}
+        errorMessage={library.error ? errorText(library.error) : undefined}
         hasNextPage={library.hasNextPage}
         isFetchingNextPage={library.isFetchingNextPage}
-        loadMoreErrorMessage={library.isFetchNextPageError ? library.error?.message : null}
+        loadMoreErrorMessage={library.isFetchNextPageError ? errorText(library.error) : null}
         hasActiveFilters={Object.keys(library.filters).length > 0}
         onClearFilters={() => library.setFilters({})}
         onLoadMore={() => void library.fetchNextPage()}
@@ -51,7 +55,7 @@ export function LibraryScreen() {
           createdAt={pendingDelete.created_at}
           captionPreview={pendingDelete.caption_preview}
           isDeleting={actions.isDeleting}
-          errorMessage={actions.deleteError?.message ?? null}
+          errorMessage={actions.deleteError ? errorText(actions.deleteError) : null}
           onCancel={() => setPendingDelete(null)}
           onConfirm={() => {
             void actions

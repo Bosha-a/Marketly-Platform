@@ -16,6 +16,7 @@ from pydantic import SecretStr
 from app.config import Settings
 from app.db.user_db import user_db_for
 from app.storage import signing
+from tests.support.content import admin_db
 
 _PARAM_RE = re.compile(r"\{([^}]+)\}")
 
@@ -230,6 +231,7 @@ async def seed_all(
 ) -> dict[str, Any]:
     """Seed one row of each user-owned entity and one file per bucket via UserDb."""
     db = user_db_for(user_id, access_token, settings)
+    admin = admin_db(settings)
     kit_id = str(uuid4())
     asset_id = str(uuid4())
     gen_id = str(uuid4())
@@ -288,7 +290,7 @@ async def seed_all(
             "image/png",
         )
         await (
-            db.table("generations")
+            admin.table("generations")
             .insert(
                 {
                     "id": gen_id,
@@ -309,7 +311,7 @@ async def seed_all(
             .execute()
         )
         await (
-            db.table("content_items")
+            admin.table("content_items")
             .insert(
                 {
                     "id": content_id,
@@ -329,13 +331,13 @@ async def seed_all(
             )
             .execute()
         )
-        await db.storage.from_("generated-images").upload(
+        await admin.storage.from_("generated-images").upload(
             image_path,
             _PNG_1X1,
             {"content-type": "image/png"},
         )
         await (
-            db.table("content_items")
+            admin.table("content_items")
             .insert(
                 {
                     "id": regen_id,
@@ -354,6 +356,7 @@ async def seed_all(
             .execute()
         )
     finally:
+        await admin.aclose()
         await db.aclose()
 
     return {

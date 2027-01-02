@@ -20,6 +20,7 @@ from app.logging import RedactingFilter, install_redaction, redact, register_sec
         # gitleaks rules (secret-scan job); the joined values still match redact()'s patterns.
         ("openai", "sk-" + "proj-" + "ABCDEFGHIJKLMNOPQRST"),
         ("gemini", "AIza" + "SyA" + "1234567890" * 3 + "12"),
+        ("gemini_aq", "AQ" + ".Ab8" + "1234567890" * 4),
     ],
 )
 def test_static_patterns_are_redacted_au_r11_sc_003(label: str, secret: str) -> None:
@@ -137,6 +138,9 @@ async def test_verification_failed_with_key_detail_logs_only_code_and_redacts_de
             return f"{self.code}: {self.detail}"
 
     class _StubStore:
+        async def admit_check(self, user_id: UUID) -> int:
+            return 0
+
         async def save(
             self,
             user_id: UUID,

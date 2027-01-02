@@ -1,5 +1,6 @@
 begin;
 \ir _support/helpers.psql
+select pg_temp.allow_client_inserts();
 
 select plan(20);
 

@@ -11,7 +11,7 @@ Feature `009-brand-logo-assets` accepts user-uploaded brand logos (PNG, JPEG, We
 
 ## Decision
 
-1. Add **`pillow==13.0.0`** (pinned exact version) to `[project].dependencies` in `apps/api/pyproject.toml`.
+1. Add **`pillow==13.1.0`** (pinned exact version) to `[project].dependencies` in `apps/api/pyproject.toml`.
 2. Keep all image decoding, format verification, header dimension checks, metadata stripping, and re-encoding in a pure, synchronous `app/images/` package (`app/images/sanitize.py`), executed off the FastAPI event loop via `anyio.to_thread.run_sync`.
 3. Enforce magic-byte sniffing before opening with Pillow, check header dimensions (`<= 4096 × 4096`) before `load()` runs, configure `Image.MAX_IMAGE_PIXELS = 4096 * 4096`, treat `DecompressionBombWarning` as an error, apply `ImageOps.exif_transpose`, retain only frame 0 for animated inputs, preserve transparency (`RGBA` / `LA`, converting palette transparency to `RGBA`), and re-encode in the same format without EXIF, XMP, or text chunks (keeping ICC profiles).
 

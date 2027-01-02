@@ -14,7 +14,7 @@ from PIL import Image
 from pydantic import SecretStr
 
 from app.config import Settings
-from app.db.user_db import user_db_for
+from app.db.user_db import UserDb, user_db_for
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -29,6 +29,12 @@ def _make_png_1x1() -> bytes:
 
 
 PNG_1X1 = _make_png_1x1()
+
+
+def admin_db(settings: Settings) -> UserDb:
+    """Service-role client for test setup only: clients can't insert rows or files themselves."""
+    service_key = settings.supabase_service_role_key
+    return UserDb(str(settings.supabase_url), service_key.get_secret_value(), service_key)
 
 
 @asynccontextmanager
@@ -130,9 +136,10 @@ async def seed_content_items(
     snapshot.pop("_persisted", None)
 
     db = user_db_for(user.id, SecretStr(user.token), settings)
+    admin = admin_db(settings)
     seeded: list[dict[str, Any]] = []
     try:
-        bucket = db.storage.from_("generated-images")
+        bucket = admin.storage.from_("generated-images")
         for idx in range(count):
             gen_id = uuid4()
             content_id = uuid4()
@@ -162,7 +169,7 @@ async def seed_content_items(
                 )
 
             await (
-                db.table("generations")
+                admin.table("generations")
                 .insert(
                     {
                         "id": str(gen_id),
@@ -218,6 +225,7 @@ async def seed_content_items(
                 row = dict(got.data[0])
             seeded.append(row)
     finally:
+        await admin.aclose()
         await db.aclose()
     return seeded
 
@@ -254,9 +262,10 @@ async def seed_regeneration_chain(
 
     base_time = datetime.now(UTC) - timedelta(minutes=2)
     db = user_db_for(user.id, SecretStr(user.token), settings)
+    admin = admin_db(settings)
     chain: list[dict[str, Any]] = []
     try:
-        bucket = db.storage.from_("generated-images")
+        bucket = admin.storage.from_("generated-images")
         prev_id: str | None = None
         for idx in range(length):
             gen_id = uuid4()
@@ -345,5 +354,6 @@ async def seed_regeneration_chain(
             chain.append(row)
             prev_id = str(content_id)
     finally:
+        await admin.aclose()
         await db.aclose()
     return chain

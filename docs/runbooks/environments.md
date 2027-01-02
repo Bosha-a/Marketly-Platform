@@ -85,7 +85,11 @@ Marketly El Posts maintains three isolated environments (`development`, `staging
 
 Configure the following in **Authentication** for both `marketly-supabase-staging` and `marketly-supabase-production`:
 
-1. Enable **Confirm email** (`enable_confirmations = true`) and set **Minimum password length** to `8`.
+1. Enable **Confirm email** (`enable_confirmations = true`). `supabase/config.jsonc` only configures the local stack, so set the same values here:
+   - **Minimum password length** `10`, **Password requirements** letters and digits.
+   - **Secure password change** and **Require current password when updating** on.
+   - **Access token expiry** `900` seconds.
+   - **Leaked password protection** on, if the plan includes it.
 2. Set **Site URL** to that environment's bare origin, `https://<domain>` (no path, no wildcard).
 3. Add `https://<domain>/**` to **Redirect URLs**. This is a separate setting: the Site URL is the default link target, and the Redirect URLs are the allowlist for `redirect_to`.
 4. Paste both email templates from `supabase/templates/confirmation.html` and `supabase/templates/recovery.html` into the Auth email template editor.
@@ -99,3 +103,8 @@ Confirmation and recovery emails link to `/auth/confirm` on the web app (`supaba
 2. **To retire `/auth/confirm`:** first change the hosted templates, then wait at least the email link lifetime (one hour) for outstanding links to expire, and only then deploy the web build without the route.
 3. **If a broken deployment already shipped:** redeploy a build that has `/auth/confirm`. Users whose link failed can request a new one: `/forgot-password` for a reset, and the resend button on `/auth/error` or `/check-email` for a confirmation.
 
+### 6. Support Address
+
+The Account page shows `SUPPORT_EMAIL` from `apps/web/src/lib/constants.ts` for account deletion
+requests. It is `null` until the owner chooses an address, and must be set before launch. It is public,
+so use a product address.
