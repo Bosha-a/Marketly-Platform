@@ -1,4 +1,4 @@
-# Marketly El Posts
+# Marketly - ماركتلي 
 
 BYOK (Bring Your Own Key) social media content generation workspace built with Next.js 15, FastAPI, and Supabase.
 
