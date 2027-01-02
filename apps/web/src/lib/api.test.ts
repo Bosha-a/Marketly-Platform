@@ -148,4 +148,22 @@ describe("web API client and session token helper", () => {
 
     expect(assignMock).not.toHaveBeenCalled();
   });
+
+  it("rejects a network failure with the reference that was sent", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    getSessionMock.mockResolvedValue({
+      data: { session: { access_token: "token", expires_at: now + 300 } },
+    });
+    let sentId: string | null = null;
+    globalThis.fetch = vi.fn(async (request: Request) => {
+      sentId = request.headers.get("X-Request-ID");
+      throw new TypeError("Failed to fetch");
+    }) as unknown as typeof fetch;
+
+    const { api } = await import("./api");
+    const error = await api.GET("/api/v1/me").catch((reason: unknown) => reason);
+
+    expect(sentId).toBeTruthy();
+    expect(error).toMatchObject({ code: "network.unreachable", requestId: sentId });
+  });
 });

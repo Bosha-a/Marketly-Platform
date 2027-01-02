@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import React, { useEffect, useState } from "react";
 import type { components } from "@marketly/api-client";
 import { formatForCopy } from "@/lib/content/formatForCopy";
@@ -86,7 +87,7 @@ export function ItemView({
     return (
       <section aria-label="Post deleted">
         <p role="status">Post deleted.</p>
-        <a href="/library">Back to library</a>
+        <Link href="/library">Back to library</Link>
       </section>
     );
   }
@@ -95,14 +96,14 @@ export function ItemView({
     return (
       <section aria-label="Post not found">
         <p>This post could not be found. It may have been deleted.</p>
-        <a href="/library">Back to library</a>
+        <Link href="/library">Back to library</Link>
       </section>
     );
   }
 
   if (isError) {
     return (
-      <div role="alert">
+      <div role="alert" className="grid justify-items-start gap-3 rounded-lg bg-error-bg p-4">
         <p>{error?.message ?? "Could not load content item."}</p>
         <button type="button" onClick={() => void refetch()}>
           Retry
@@ -172,24 +173,25 @@ export function ItemView({
   }
 
   return (
-    <article aria-label={`${platformLabel} post details`}>
-      <header>
-        <span>{platformLabel}</span>
+    <article aria-label={`${platformLabel} post details`} className="grid max-w-2xl gap-6">
+      <header className="flex flex-wrap items-baseline gap-x-3">
+        <span className="font-bold">{platformLabel}</span>
         <span dir="auto">{content.brand_kit_snapshot.name}</span>
-        <time dateTime={content.created_at}>{dateLabel}</time>
+        <time dateTime={content.created_at} className="text-sm text-ink-soft">{dateLabel}</time>
       </header>
 
       {content.image_url ? (
         <div>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
+            className="h-auto max-h-[40rem] w-auto max-w-full rounded bg-stage"
             src={content.image_url}
             alt={`Generated image for this ${platformLabel} post`}
             width={content.image_width ?? undefined}
             height={content.image_height ?? undefined}
           />
           {content.download_url && (
-            <p>
+            <p className="mt-2">
               <a href={content.download_url} download>
                 Download image
               </a>
@@ -197,7 +199,7 @@ export function ItemView({
           )}
         </div>
       ) : (
-        <div>Caption only</div>
+        <p className="text-ink-soft">Caption only</p>
       )}
 
       <CaptionEditor
@@ -217,15 +219,17 @@ export function ItemView({
       />
 
       {content.hashtags.length > 0 && (
-        <ul dir="auto" aria-label="Hashtags">
+        <ul aria-label="Hashtags" className="flex flex-wrap gap-x-3 text-link">
           {content.hashtags.map((tag, index) => (
             // Generated hashtags can repeat, so the tag alone isn't a unique key.
-            <li key={`${index}-${tag}`}>{tag}</li>
+            <li key={`${index}-${tag}`} dir="auto">
+              {tag}
+            </li>
           ))}
         </ul>
       )}
 
-      <div>
+      <div className="flex flex-wrap items-center gap-2">
         <button type="button" onClick={() => void handleCopy()}>
           {copyState === "copied" ? "Copied" : "Copy"}
         </button>
@@ -269,6 +273,7 @@ export function ItemView({
 
         <button
           type="button"
+          className="btn-quiet btn-danger"
           onClick={() => {
             resetDeleteError();
             setDeleteDialogOpen(true);

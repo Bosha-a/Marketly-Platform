@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="Marketly icon">
+<title>Marketly icon</title>
+<defs>
+<linearGradient id="marketly-gradient" gradientUnits="userSpaceOnUse" x1="60" y1="60" x2="570" y2="435">
+<stop offset="0" stop-color="#6366F1"/>
+<stop offset="0.5" stop-color="#7C3AED"/>
+<stop offset="1" stop-color="#D946EF"/>
+</linearGradient>
+</defs>
+<g transform="translate(72.0 118.1) scale(1.41935)">
+<rect x="60" y="60" width="510" height="375" rx="80" fill="url(#marketly-gradient)"/>
+<polygon points="165,405 275,405 165,535" fill="url(#marketly-gradient)"/>
+<polygon points="205.0,163.0 221.4,228.6 287.0,245.0 221.4,261.4 205.0,327.0 188.6,261.4 123.0,245.0 188.6,228.6" fill="#F8F7FF"/>
+<rect x="325" y="180" width="210" height="34" rx="17" fill="#F8F7FF" opacity="0.92"/><rect x="325" y="252" width="160" height="34" rx="17" fill="#F8F7FF" opacity="0.69"/><rect x="325" y="324" width="110" height="34" rx="17" fill="#F8F7FF" opacity="0.69"/>
+<polygon points="575.0,26.0 583.8,61.2 619.0,70.0 583.8,78.8 575.0,114.0 566.2,78.8 531.0,70.0 566.2,61.2" fill="#D946EF"/>
+<polygon points="42.0,461.0 48.8,488.2 76.0,495.0 48.8,501.8 42.0,529.0 35.2,501.8 8.0,495.0 35.2,488.2" fill="#C4B5FD"/>
+</g>
+</svg>

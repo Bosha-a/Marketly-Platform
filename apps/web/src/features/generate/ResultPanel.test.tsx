@@ -125,7 +125,7 @@ describe("ResultPanel", () => {
     });
   });
 
-  it("shows caption and disabled Retry image (Coming soon) on partially_succeeded", async () => {
+  it("links Retry image to the saved post on partially_succeeded", async () => {
     const content = makeContent({
       caption: "Caption saved cleanly.",
       hashtags: ["#launch"],
@@ -154,9 +154,10 @@ describe("ResultPanel", () => {
     );
 
     expect(await screen.findByText("Caption saved cleanly.")).toBeInTheDocument();
-    const retryBtn = screen.getByRole("button", { name: /retry image/i });
-    expect(retryBtn).toBeDisabled();
-    expect(screen.getByText(/coming soon/i)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /retry image/i })).toHaveAttribute(
+      "href",
+      `/library/${content.id}`,
+    );
   });
 
   it("tells the user when copying to the clipboard fails", async () => {

@@ -7,6 +7,14 @@ vi.mock("@/lib/supabase/middleware", () => ({
   updateSession: updateSessionMock,
 }));
 
+vi.mock("@/lib/env", () => ({
+  getPublicEnv: () => ({
+    NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:54321",
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: "anon",
+    NEXT_PUBLIC_API_URL: "http://127.0.0.1:8000",
+  }),
+}));
+
 describe("auth middleware", () => {
   beforeEach(() => {
     updateSessionMock.mockReset();
@@ -69,5 +77,24 @@ describe("auth middleware", () => {
     const cleared = res.cookies.get("sb-test-auth-token");
     expect(cleared?.value).toBe("");
     expect(cleared?.maxAge).toBe(0);
+  });
+
+  it("sends a new nonce policy on pages and on the sign-in redirect", async () => {
+    const { middleware } = await import("./middleware");
+    const policies: string[] = [];
+    for (const claims of [{ sub: "user-123" }, null]) {
+      updateSessionMock.mockResolvedValue({ response: NextResponse.next(), claims });
+      const request = new NextRequest("http://127.0.0.1:3000/library", {
+        headers: { "x-nonce": "chosen-by-the-client" },
+      });
+      const res = await middleware(request);
+      const nonce = request.headers.get("x-nonce")!;
+      const policy = res.headers.get("content-security-policy")!;
+      expect(nonce).not.toBe("chosen-by-the-client");
+      expect(policy).toContain(`'nonce-${nonce}'`);
+      expect(request.headers.get("content-security-policy")).toBe(policy);
+      policies.push(policy);
+    }
+    expect(policies[0]).not.toBe(policies[1]);
   });
 });

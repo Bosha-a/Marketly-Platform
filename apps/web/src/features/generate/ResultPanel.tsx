@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
 import React, { useState } from "react";
 import type { ApiError, components } from "@marketly/api-client";
 
@@ -71,18 +72,19 @@ export function ResultPanel({ generation, client }: ResultPanelProps) {
   }
 
   return (
-    <section aria-label="Generated result">
+    <section aria-label="Generated result" className="grid gap-4">
       {content.image_url && (
         <div>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
+            className="h-auto w-full rounded bg-stage"
             src={content.image_url}
             alt={`Generated ${content.platform} post visual`}
             width={content.image_width ?? undefined}
             height={content.image_height ?? undefined}
           />
           {content.download_url && (
-            <p>
+            <p className="mt-2">
               <a href={content.download_url} download>
                 Download image
               </a>
@@ -91,17 +93,21 @@ export function ResultPanel({ generation, client }: ResultPanelProps) {
         </div>
       )}
 
-      <p dir="auto">{content.caption}</p>
+      <p dir="auto" className="whitespace-pre-line text-lg leading-7.5">
+        {content.caption}
+      </p>
 
       {content.hashtags.length > 0 && (
-        <ul dir="auto" aria-label="Hashtags">
+        <ul aria-label="Hashtags" className="flex flex-wrap gap-x-3 text-link">
           {content.hashtags.map((tag) => (
-            <li key={tag}>{tag}</li>
+            <li key={tag} dir="auto">
+              {tag}
+            </li>
           ))}
         </ul>
       )}
 
-      <div>
+      <div className="flex flex-wrap items-center gap-2">
         <button type="button" onClick={handleCopy}>
           {copyState === "copied" ? "Copied" : "Copy"}
         </button>
@@ -109,15 +115,14 @@ export function ResultPanel({ generation, client }: ResultPanelProps) {
           <span role="status">Couldn&apos;t copy. Select the caption and copy it manually.</span>
         )}
 
-        <a href={`/library/${content.id}`}>Open in library</a>
+        <Link href={`/library/${content.id}`} className="btn">
+          Open in library
+        </Link>
 
         {isPartial && (
-          <span>
-            <button type="button" disabled aria-describedby="retry-image-hint">
-              Retry image
-            </button>
-            <span id="retry-image-hint">Coming soon</span>
-          </span>
+          <Link href={`/library/${content.id}`} className="btn">
+            Retry image
+          </Link>
         )}
       </div>
     </section>

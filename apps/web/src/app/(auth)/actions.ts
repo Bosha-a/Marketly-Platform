@@ -144,7 +144,7 @@ export async function signOut(): Promise<never> {
     if (!data?.claims) {
       redirect("/sign-in?message=Signed%20out%20here%2C%20but%20the%20server%20session%20may%20still%20be%20active.");
     }
-    redirect("/?message=Sign-out%20failed.%20Try%20again.");
+    redirect("/settings/account?message=Sign-out%20failed.%20Try%20again.");
   }
   redirect("/sign-in");
 }
@@ -207,5 +207,5 @@ export async function updatePassword(
     return { formError: "Could not update your password. Request a new reset link." };
   }
 
-  redirect("/?message=Your%20password%20was%20updated.");
+  redirect("/settings/account?message=Your%20password%20was%20updated.");
 }

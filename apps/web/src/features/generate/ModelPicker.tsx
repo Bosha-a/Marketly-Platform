@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import React from "react";
 import type { components } from "@marketly/api-client";
 
@@ -67,10 +68,10 @@ export function ModelPicker({
   const imageModels = getProviderModels(models, provider, "image");
 
   return (
-    <fieldset>
-      <legend>Provider and models</legend>
+    <fieldset className="grid gap-4 border-t border-line pt-6">
+      <legend className="float-left w-full text-xl leading-7 font-bold">Provider and models</legend>
 
-      <div>
+      <div className="grid gap-1">
         <label htmlFor="generate-provider">Provider</label>
         <select
           id="generate-provider"
@@ -89,11 +90,11 @@ export function ModelPicker({
 
       {missingAnyKey && (
         <p>
-          Need to configure a provider key? <a href="/settings/api-keys">Settings → API keys</a>
+          Need to configure a provider key? <Link href="/settings/api-keys">Settings → API keys</Link>
         </p>
       )}
 
-      <div>
+      <div className="grid gap-1">
         <label htmlFor="generate-text-model">Text model</label>
         <select
           id="generate-text-model"
@@ -112,7 +113,7 @@ export function ModelPicker({
       </div>
 
       {output === "caption_and_image" && (
-        <div>
+        <div className="grid gap-1">
           <label htmlFor="generate-image-model">Image model</label>
           <select
             id="generate-image-model"

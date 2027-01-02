@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import React, { useEffect, useRef, useState } from "react";
 import type { components } from "@marketly/api-client";
 
@@ -228,7 +229,7 @@ export function RegenerateDialog({
       }}
       onKeyDown={handleKeyDown}
     >
-      <h2 id="regenerate-dialog-title">
+      <h2 id="regenerate-dialog-title" className="mb-4">
         {lockedRetry ? "Retry image" : "Regenerate post"}
       </h2>
 
@@ -236,13 +237,13 @@ export function RegenerateDialog({
       {setupError && <p role="alert">{setupError}</p>}
 
       {!isLoadingSetup && !setupError && !inProgress && (
-        <>
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
           {lockedRetry ? (
             <section aria-label="Retry summary">
               <p>
                 Only the image step will run. Your caption will be kept in a new version.
               </p>
-              <dl>
+              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 text-sm">
                 <dt>Brand Kit</dt>
                 <dd>{selectedKit?.name ?? defaults.brand_kit_name}</dd>
                 <dt>Provider</dt>
@@ -261,10 +262,10 @@ export function RegenerateDialog({
             </section>
           ) : (
             <>
-              <fieldset>
-                <legend>What to regenerate</legend>
+              <fieldset className="grid gap-2">
+                <legend className="mb-2">What to regenerate</legend>
                 {SCOPE_OPTIONS.map((option) => (
-                  <label key={option.value}>
+                  <label key={option.value} className="flex items-center gap-3 font-normal">
                     <input
                       type="radio"
                       name="regenerate-scope"
@@ -277,7 +278,7 @@ export function RegenerateDialog({
                 ))}
               </fieldset>
 
-              <div>
+              <div className="grid gap-1">
                 <label htmlFor="regenerate-brand-kit">Brand Kit</label>
                 <select
                   id="regenerate-brand-kit"
@@ -313,7 +314,7 @@ export function RegenerateDialog({
               {provider && !providerValid && (
                 <p role="alert">
                   No valid API key is saved for {PROVIDER_LABELS[provider]}.{" "}
-                  <a href="/settings/api-keys">Settings → API keys</a>
+                  <Link href="/settings/api-keys">Settings → API keys</Link>
                 </p>
               )}
               {provider && textModel && !textModelEnabled && (
@@ -341,8 +342,8 @@ export function RegenerateDialog({
               )}
 
               <section aria-label="Confirmation summary">
-                <h3>Summary</h3>
-                <dl>
+                <h3 className="font-bold">Summary</h3>
+                <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 text-sm">
                   <dt>Scope</dt>
                   <dd>{SCOPE_LABELS[effectiveScope]}</dd>
                   <dt>Brand Kit</dt>
@@ -370,19 +371,19 @@ export function RegenerateDialog({
 
           {submitError && <p role="alert">{submitError.message}</p>}
 
-          <div>
+          <div className="flex flex-wrap justify-end gap-2">
             <button type="button" onClick={onCancel} disabled={isSubmitting}>
               Cancel
             </button>
-            <button type="button" onClick={handleConfirm} disabled={!canSubmit}>
+            <button type="button" className="btn-main" onClick={handleConfirm} disabled={!canSubmit}>
               {isSubmitting ? "Starting…" : confirmLabel}
             </button>
           </div>
-        </>
+        </div>
       )}
 
       {inProgress && (
-        <div>
+        <div className="grid gap-4">
           {isPolling && !generation && <p role="status">Starting…</p>}
           {pollError && <p role="alert">{pollError.message}</p>}
           {generation && (
@@ -396,7 +397,7 @@ export function RegenerateDialog({
           )}
           {newContentId && (
             <p>
-              <a href={`/library/${newContentId}`}>View new version</a>
+              <Link href={`/library/${newContentId}`}>View new version</Link>
             </p>
           )}
           <div>

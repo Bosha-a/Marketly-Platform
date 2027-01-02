@@ -25,7 +25,7 @@ export function VersionList({
   return (
     <nav aria-label="Version history">
       <h2>Versions</h2>
-      <ol>
+      <ol className="mt-2 grid gap-2">
         {versions.map((version, index) => {
           const label = `Version ${index + 1}`;
           const isCurrent = version.id === currentId;
@@ -50,7 +50,7 @@ export function VersionList({
                   {label}
                 </a>
               )}{" "}
-              <time dateTime={version.created_at}>
+              <time dateTime={version.created_at} className="text-sm text-ink-soft">
                 {formatLocalDate(version.created_at)}
               </time>
               {sourceIndex >= 0 && <span> (from Version {sourceIndex + 1})</span>}

@@ -75,7 +75,7 @@ describe("password reset server actions", () => {
     expect(authMock.updateUser).not.toHaveBeenCalled();
   });
 
-  it("calls updateUser and redirects to / with confirmation message on valid password", async () => {
+  it("calls updateUser and redirects to Account with confirmation message on valid password", async () => {
     const { updatePassword } = await import("./actions");
     authMock.getClaims.mockResolvedValueOnce({ data: { claims: { sub: "user-1" } } });
     authMock.updateUser.mockResolvedValueOnce({ error: null });
@@ -83,7 +83,7 @@ describe("password reset server actions", () => {
     await expect(
       updatePassword({}, makeFormData({ password: "NewValidPassword1!", subject: "user-1" })),
     ).rejects.toMatchObject({
-      location: "/?message=Your%20password%20was%20updated.",
+      location: "/settings/account?message=Your%20password%20was%20updated.",
     });
     expect(authMock.updateUser).toHaveBeenCalledWith({ password: "NewValidPassword1!" });
   });

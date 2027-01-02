@@ -162,11 +162,30 @@ export function LibraryFilters({ filters, kits, onChange }: LibraryFiltersProps)
   return (
     <form
       aria-label="Filter library"
+      className="mb-6 grid items-start gap-4 border-b border-line pb-6 sm:grid-cols-2 xl:grid-cols-[minmax(0,1.5fr)_repeat(4,minmax(0,1fr))]"
       onSubmit={(e) => {
         e.preventDefault();
       }}
     >
-      <div>
+      <div className="grid gap-1">
+        <label htmlFor="library-filter-search">Search captions</label>
+        <input
+          id="library-filter-search"
+          type="search"
+          dir="auto"
+          maxLength={SEARCH_MAX_LENGTH}
+          value={searchDraft}
+          aria-describedby={searchTooShort ? "library-search-hint" : undefined}
+          onChange={(e) => setSearchDraft(e.target.value)}
+        />
+        {searchTooShort && (
+          <p id="library-search-hint" role="status">
+            Enter at least 2 characters to search.
+          </p>
+        )}
+      </div>
+
+      <div className="grid gap-1">
         <label htmlFor="library-filter-platform">Platform</label>
         <select
           id="library-filter-platform"
@@ -189,7 +208,7 @@ export function LibraryFilters({ filters, kits, onChange }: LibraryFiltersProps)
         </select>
       </div>
 
-      <div>
+      <div className="grid gap-1">
         <label htmlFor="library-filter-kit">Brand Kit</label>
         <select
           id="library-filter-kit"
@@ -217,8 +236,8 @@ export function LibraryFilters({ filters, kits, onChange }: LibraryFiltersProps)
         </select>
       </div>
 
-      <div>
-        <label htmlFor="library-filter-favorite">
+      <div className="order-last">
+        <label htmlFor="library-filter-favorite" className="flex items-center gap-3 font-normal">
           <input
             id="library-filter-favorite"
             type="checkbox"
@@ -237,7 +256,7 @@ export function LibraryFilters({ filters, kits, onChange }: LibraryFiltersProps)
         </label>
       </div>
 
-      <div>
+      <div className="grid gap-1">
         <label htmlFor="library-filter-from">From date</label>
         <input
           id="library-filter-from"
@@ -247,7 +266,7 @@ export function LibraryFilters({ filters, kits, onChange }: LibraryFiltersProps)
         />
       </div>
 
-      <div>
+      <div className="grid gap-1">
         <label htmlFor="library-filter-to">To date</label>
         <input
           id="library-filter-to"
@@ -260,24 +279,6 @@ export function LibraryFilters({ filters, kits, onChange }: LibraryFiltersProps)
         {dateRangeInvalid && (
           <p id="library-date-hint" role="status">
             The end date must be on or after the start date.
-          </p>
-        )}
-      </div>
-
-      <div>
-        <label htmlFor="library-filter-search">Search captions</label>
-        <input
-          id="library-filter-search"
-          type="search"
-          dir="auto"
-          maxLength={SEARCH_MAX_LENGTH}
-          value={searchDraft}
-          aria-describedby={searchTooShort ? "library-search-hint" : undefined}
-          onChange={(e) => setSearchDraft(e.target.value)}
-        />
-        {searchTooShort && (
-          <p id="library-search-hint" role="status">
-            Enter at least 2 characters to search.
           </p>
         )}
       </div>

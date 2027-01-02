@@ -172,7 +172,7 @@ describe("auth server actions", () => {
     authMock.getClaims.mockResolvedValueOnce({ data: { claims: { sub: "u1" } } });
 
     await expect(signOut()).rejects.toMatchObject({
-      location: "/?message=Sign-out%20failed.%20Try%20again.",
+      location: "/settings/account?message=Sign-out%20failed.%20Try%20again.",
     });
   });
 
