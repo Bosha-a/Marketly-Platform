@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import React, { useId } from "react";
 import type { components } from "@marketly/api-client";
 
@@ -71,7 +72,8 @@ export function LogoOverlayPicker({
   }
 
   return (
-    <div>
+    <div className="grid gap-4 border-t border-line pt-6">
+      <div className="flex items-center gap-3">
       <input
         id={switchId}
         type="checkbox"
@@ -79,16 +81,18 @@ export function LogoOverlayPicker({
         disabled={!hasLogos}
         onChange={(e) => toggle(e.target.checked)}
       />
-      <label htmlFor={switchId}>Add a logo to the image</label>
+      <label htmlFor={switchId} className="font-normal">Add a logo to the image</label>
+      </div>
 
       {!hasLogos && (
         <p>
-          This Brand Kit has no logos yet. <a href={kitHref}>Add a logo to this kit</a>
+          This Brand Kit has no logos yet. <Link href={kitHref}>Add a logo to this kit</Link>
         </p>
       )}
 
       {enabled && value && (
-        <>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid content-start gap-1">
           <label htmlFor={logoId}>Logo</label>
           <select
             id={logoId}
@@ -101,13 +105,14 @@ export function LogoOverlayPicker({
               </option>
             ))}
           </select>
+          </div>
 
-          <fieldset>
-            <legend>Corner</legend>
+          <fieldset className="grid grid-cols-2 gap-2">
+            <legend className="mb-1">Corner</legend>
             {CORNERS.map((corner) => {
               const radioId = `${idPrefix}-${corner.value}`;
               return (
-                <span key={corner.value}>
+                <span key={corner.value} className="flex items-center gap-3">
                   <input
                     id={radioId}
                     type="radio"
@@ -116,17 +121,17 @@ export function LogoOverlayPicker({
                     checked={value.position === corner.value}
                     onChange={() => onChange({ ...value, position: corner.value })}
                   />
-                  <label htmlFor={radioId}>{corner.label}</label>
+                  <label htmlFor={radioId} className="font-normal">{corner.label}</label>
                 </span>
               );
             })}
           </fieldset>
-        </>
+        </div>
       )}
 
       {error?.code === LOGO_MISSING_CODE && (
         <p role="alert">
-          {error.message} <a href={kitHref}>Manage logos</a>
+          {error.message} <Link href={kitHref}>Manage logos</Link>
         </p>
       )}
     </div>

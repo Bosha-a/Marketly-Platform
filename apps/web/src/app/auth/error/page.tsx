@@ -10,7 +10,7 @@ export default async function AuthErrorPage({
   const isRecovery = params.type === "recovery";
 
   return (
-    <main style={{ maxWidth: "24rem" }}>
+    <main className="grid gap-4">
       <h1>Link expired or already used</h1>
       <p>This link has expired or was already used.</p>
 
@@ -22,7 +22,7 @@ export default async function AuthErrorPage({
         <ResendConfirmationForm email="" />
       )}
 
-      <p style={{ marginTop: "1rem" }}>
+      <p>
         <Link href="/sign-in">Back to sign in</Link>
       </p>
     </main>

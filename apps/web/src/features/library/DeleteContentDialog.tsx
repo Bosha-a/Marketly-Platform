@@ -16,7 +16,7 @@ export interface DeleteContentDialogProps {
 }
 
 /**
- * Native `<dialog>` confirmation for deleting a content item (until 015's shared ConfirmDialog).
+ * Native `<dialog>` confirmation for deleting a content item.
  *
  * `showModal()` makes the page behind it inert, traps focus and adds the backdrop. The dialog
  * must not carry the `open` attribute when it mounts: `showModal()` refuses a dialog that is
@@ -121,7 +121,7 @@ export function DeleteContentDialog({
 
       {errorMessage && <p role="alert">{errorMessage}</p>}
 
-      <div>
+      <div className="mt-6 flex flex-wrap justify-end gap-2">
         <button
           type="button"
           ref={cancelButtonRef}
@@ -130,7 +130,7 @@ export function DeleteContentDialog({
         >
           Cancel
         </button>
-        <button type="button" onClick={onConfirm} disabled={isDeleting}>
+        <button type="button" className="btn-danger" onClick={onConfirm} disabled={isDeleting}>
           {isDeleting ? "Deleting…" : "Confirm delete"}
         </button>
       </div>

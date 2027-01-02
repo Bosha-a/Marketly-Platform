@@ -1,4 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { buildCsp, createNonce } from "@/lib/csp";
+import { getPublicEnv } from "@/lib/env";
 import { updateSession } from "@/lib/supabase/middleware";
 
 const PUBLIC_PATHS = new Set([
@@ -14,6 +16,19 @@ function isPublicPath(pathname: string): boolean {
 }
 
 export async function middleware(request: NextRequest) {
+  const env = getPublicEnv();
+  const nonce = createNonce();
+  const csp = buildCsp({
+    nonce,
+    apiUrl: env.NEXT_PUBLIC_API_URL,
+    supabaseUrl: env.NEXT_PUBLIC_SUPABASE_URL,
+    isDev: process.env.NODE_ENV === "development",
+  });
+  // Next.js reads the nonce from the request's policy and adds it to its own scripts. Set on the
+  // request itself, so it survives the response being rebuilt after a token refresh.
+  request.headers.set("x-nonce", nonce);
+  request.headers.set("Content-Security-Policy", csp);
+
   const { response, claims } = await updateSession(request);
   const { pathname, search } = request.nextUrl;
 
@@ -30,9 +45,11 @@ export async function middleware(request: NextRequest) {
       const value = response.headers.get(name);
       if (value) redirect.headers.set(name, value);
     }
+    redirect.headers.set("Content-Security-Policy", csp);
     return redirect;
   }
 
+  response.headers.set("Content-Security-Policy", csp);
   return response;
 }
 

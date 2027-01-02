@@ -48,4 +48,14 @@ describe("updateSession", () => {
     expect(response.headers.get("cache-control")).toContain("no-store");
     expect(response.headers.get("expires")).toBe("0");
   });
+
+  it("keeps the nonce for the page after the session is refreshed", async () => {
+    const { updateSession } = await import("./middleware");
+    const request = new NextRequest("http://127.0.0.1:3000/library");
+    request.headers.set("x-nonce", "nonce-1");
+
+    const { response } = await updateSession(request);
+
+    expect(response.headers.get("x-middleware-request-x-nonce")).toBe("nonce-1");
+  });
 });

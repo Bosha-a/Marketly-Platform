@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import React, { useEffect, useRef, useState } from "react";
 import type { ApiError, components } from "@marketly/api-client";
 
@@ -42,7 +43,7 @@ export interface GenerateFormProps {
   loadError?: string | null;
   client?: GenerateFormApiClient;
   refreshToken?: () => Promise<string | null>;
-  onSubmitted: (generation: GenerationOut) => void;
+  onSubmitted: (generation: GenerationOut, request: GenerationCreate) => void;
 }
 
 const RATE_LIMIT_CODES: ReadonlySet<string> = new Set([
@@ -126,9 +127,11 @@ export function GenerateForm({
 
   if (brandKits.length === 0) {
     return (
-      <section aria-label="No Brand Kits">
+      <section aria-label="No Brand Kits" className="grid justify-items-start gap-4">
         <p>Create a Brand Kit before generating posts.</p>
-        <a href="/brand-kits/new">Create a Brand Kit</a>
+        <Link href="/brand-kits/new" className="btn-main">
+          Create a Brand Kit
+        </Link>
       </section>
     );
   }
@@ -257,7 +260,7 @@ export function GenerateForm({
         return;
       }
       if (result.data) {
-        onSubmitted(result.data);
+        onSubmitted(result.data, payload);
         return;
       }
       if (result.error) {
@@ -290,54 +293,103 @@ export function GenerateForm({
       : null;
 
   return (
-    <form onSubmit={handleSubmit} noValidate>
-      <div>
-        <label htmlFor="generate-brand-kit">Brand Kit</label>
-        <select
-          id="generate-brand-kit"
-          value={brandKitId}
-          onChange={(e) => handleBrandKitChange(e.target.value)}
-        >
-          <option value="">Choose a Brand Kit</option>
-          {brandKits.map((kit) => (
-            <option key={kit.id} value={kit.id}>
-              {kit.name}
-            </option>
-          ))}
-        </select>
-        {fieldErrors.brand_kit_id && <p role="alert">{fieldErrors.brand_kit_id}</p>}
+    <form onSubmit={handleSubmit} noValidate className="grid grid-cols-[minmax(0,1fr)] gap-6">
+      <div className="bubble">
+        <label htmlFor="generate-brief" className="text-ink-soft">Brief</label>
+        <textarea
+          id="generate-brief"
+          value={brief}
+          onChange={(e) => setBrief(e.target.value)}
+          dir="auto"
+          rows={4}
+          placeholder="What is the post about, and who is it for?"
+        />
+        {fieldErrors.brief && <p role="alert">{fieldErrors.brief}</p>}
       </div>
-
-      <div>
-        <label htmlFor="generate-platform">Platform</label>
-        <select
-          id="generate-platform"
-          value={platform}
-          onChange={(e) => setPlatform(e.target.value as Platform | "")}
-        >
-          <option value="">Choose a platform</option>
-          {PLATFORMS.map((p) => (
-            <option key={p} value={p}>
-              {PLATFORM_LABELS[p]}
-            </option>
-          ))}
-        </select>
-        {fieldErrors.platform && <p role="alert">{fieldErrors.platform}</p>}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-1">
+          <label htmlFor="generate-brand-kit">Brand Kit</label>
+          <select
+            id="generate-brand-kit"
+            value={brandKitId}
+            onChange={(e) => handleBrandKitChange(e.target.value)}
+          >
+            <option value="">Choose a Brand Kit</option>
+            {brandKits.map((kit) => (
+              <option key={kit.id} value={kit.id}>
+                {kit.name}
+              </option>
+            ))}
+          </select>
+          {fieldErrors.brand_kit_id && <p role="alert">{fieldErrors.brand_kit_id}</p>}
+        </div>
+        <div className="grid gap-1">
+          <label htmlFor="generate-platform">Platform</label>
+          <select
+            id="generate-platform"
+            value={platform}
+            onChange={(e) => setPlatform(e.target.value as Platform | "")}
+          >
+            <option value="">Choose a platform</option>
+            {PLATFORMS.map((p) => (
+              <option key={p} value={p}>
+                {PLATFORM_LABELS[p]}
+              </option>
+            ))}
+          </select>
+          {fieldErrors.platform && <p role="alert">{fieldErrors.platform}</p>}
+        </div>
+        <div className="grid gap-1">
+          <label htmlFor="generate-output">Output</label>
+          <select
+            id="generate-output"
+            value={output}
+            onChange={(e) => handleOutputChange(e.target.value as (typeof OUTPUTS)[number])}
+          >
+            {OUTPUTS.map((opt) => (
+              <option key={opt} value={opt}>
+                {OUTPUT_LABELS[opt]}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="grid gap-1">
+          <label htmlFor="generate-goal">Goal</label>
+          <select
+            id="generate-goal"
+            value={goal}
+            onChange={(e) => setGoal(e.target.value as (typeof GOALS)[number])}
+          >
+            {GOALS.map((g) => (
+              <option key={g} value={g}>
+                {GOAL_LABELS[g]}
+              </option>
+            ))}
+          </select>
+          {fieldErrors.goal && <p role="alert">{fieldErrors.goal}</p>}
+        </div>
       </div>
-
-      <div>
-        <label htmlFor="generate-output">Output</label>
-        <select
-          id="generate-output"
-          value={output}
-          onChange={(e) => handleOutputChange(e.target.value as (typeof OUTPUTS)[number])}
-        >
-          {OUTPUTS.map((opt) => (
-            <option key={opt} value={opt}>
-              {OUTPUT_LABELS[opt]}
-            </option>
-          ))}
-        </select>
+      <div className="grid gap-1">
+        <label htmlFor="generate-cta">Call to action (optional)</label>
+        <input
+          id="generate-cta"
+          type="text"
+          value={callToAction}
+          onChange={(e) => setCallToAction(e.target.value)}
+          dir="auto"
+        />
+        {fieldErrors.call_to_action && <p role="alert">{fieldErrors.call_to_action}</p>}
+      </div>
+      <div className="grid gap-1">
+        <label htmlFor="generate-hashtags" className="flex items-center gap-3 font-normal">
+          <input
+            id="generate-hashtags"
+            type="checkbox"
+            checked={includeHashtags}
+            onChange={(e) => setIncludeHashtags(e.target.checked)}
+          />
+          Include hashtags
+        </label>
       </div>
 
       <LogoOverlayPicker
@@ -361,60 +413,8 @@ export function GenerateForm({
         fieldErrors={fieldErrors}
       />
 
-      <div>
-        <label htmlFor="generate-goal">Goal</label>
-        <select
-          id="generate-goal"
-          value={goal}
-          onChange={(e) => setGoal(e.target.value as (typeof GOALS)[number])}
-        >
-          {GOALS.map((g) => (
-            <option key={g} value={g}>
-              {GOAL_LABELS[g]}
-            </option>
-          ))}
-        </select>
-        {fieldErrors.goal && <p role="alert">{fieldErrors.goal}</p>}
-      </div>
-
-      <div>
-        <label htmlFor="generate-brief">Brief</label>
-        <textarea
-          id="generate-brief"
-          value={brief}
-          onChange={(e) => setBrief(e.target.value)}
-          dir="auto"
-          rows={4}
-        />
-        {fieldErrors.brief && <p role="alert">{fieldErrors.brief}</p>}
-      </div>
-
-      <div>
-        <label htmlFor="generate-cta">Call to action (optional)</label>
-        <input
-          id="generate-cta"
-          type="text"
-          value={callToAction}
-          onChange={(e) => setCallToAction(e.target.value)}
-          dir="auto"
-        />
-        {fieldErrors.call_to_action && <p role="alert">{fieldErrors.call_to_action}</p>}
-      </div>
-
-      <div>
-        <label htmlFor="generate-hashtags">
-          <input
-            id="generate-hashtags"
-            type="checkbox"
-            checked={includeHashtags}
-            onChange={(e) => setIncludeHashtags(e.target.checked)}
-          />
-          Include hashtags
-        </label>
-      </div>
-
       {submitError && submitError.code !== LOGO_MISSING_CODE && (
-        <div role="alert">
+        <div role="alert" className="grid justify-items-start gap-2 rounded-lg bg-error-bg p-4">
           <p>{submitError.message}</p>
           {nextStep && (
             <>
@@ -435,6 +435,7 @@ export function GenerateForm({
 
       <button
         type="submit"
+        className="btn-main w-full sm:w-44"
         disabled={!selectionComplete || isSubmitting || cooldownUntilMs !== null}
       >
         {isSubmitting ? "Starting…" : "Generate"}

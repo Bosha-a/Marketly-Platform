@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import React, { useEffect, useRef } from "react";
 import { LibraryCard } from "./LibraryCard";
 import type { ContentListItem } from "./useLibrary";
@@ -71,7 +72,7 @@ export function LibraryGrid({
 
   if (isError) {
     return (
-      <div role="alert">
+      <div role="alert" className="grid justify-items-start gap-3 rounded-lg bg-error-bg p-4">
         <p>{errorMessage ?? "Could not load your content library."}</p>
         <button type="button" onClick={onRetry}>
           Retry
@@ -85,7 +86,7 @@ export function LibraryGrid({
 
   if (isEmpty && hasActiveFilters) {
     return (
-      <section aria-label="No matching posts">
+      <section aria-label="No matching posts" className="grid justify-items-start gap-4">
         <p>No posts match these filters.</p>
         {onClearFilters && (
           <button type="button" onClick={onClearFilters}>
@@ -98,16 +99,18 @@ export function LibraryGrid({
 
   if (isEmpty) {
     return (
-      <section aria-label="Empty library">
+      <section aria-label="Empty library" className="grid justify-items-start gap-4">
         <p>You don&apos;t have any saved posts yet.</p>
-        <a href="/generate">Generate your first post</a>
+        <Link href="/generate" className="btn-main">
+          Generate your first post
+        </Link>
       </section>
     );
   }
 
   return (
-    <section aria-label="Content library">
-      <div>
+    <section aria-label="Content library" className="grid justify-items-start gap-8">
+      <div className="grid w-full gap-x-6 gap-y-10 sm:grid-cols-2 xl:grid-cols-3">
         {items.map((item) => (
           <LibraryCard
             key={item.id}

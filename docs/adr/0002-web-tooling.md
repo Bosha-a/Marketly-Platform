@@ -11,7 +11,7 @@ Feature `001-repo-ci-environments` scaffolds the Next.js web application (14.2.x
 - Startup and build-time validation of the three allowed `NEXT_PUBLIC_*` environment variables with clear error messages naming any missing or malformed variable (FR-005).
 - A fast unit test runner for TypeScript modules and build/guard scripts (FR-007).
 
-Broader UI stack decisions (styling, component library, form handling, data fetching, and end-to-end browser testing) belong to feature `015-app-shell-onboarding` and are intentionally deferred.
+Broader UI stack decisions (styling, component library, form handling, data fetching, and end-to-end browser testing) belong to feature `015-app-shell-onboarding` and are intentionally deferred (decided in [ADR-0014](0014-web-ui-stack.md)).
 
 ## Decision
 

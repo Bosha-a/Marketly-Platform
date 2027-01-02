@@ -1,6 +1,7 @@
 import { createApiClient } from "@marketly/api-client";
 import { safeNext } from "@/lib/auth/safe-next";
 import { getPublicEnv } from "@/lib/env";
+import { ApiRequestError, NETWORK_ERROR_CODE } from "@/lib/errors";
 import { createBrowserSupabase } from "@/lib/supabase/browser";
 
 const REFRESH_LEEWAY_SECONDS = 60;
@@ -68,6 +69,14 @@ export async function getAccessToken(): Promise<string | null> {
 export const api = createApiClient(getPublicEnv().NEXT_PUBLIC_API_URL, getAccessToken);
 
 api.use({
+  // `fetch` rejects only when no reply arrives (offline, DNS, CORS). Keep the reference that was
+  // sent, so the user can still quote it.
+  onError({ request }) {
+    return new ApiRequestError({
+      code: NETWORK_ERROR_CODE,
+      requestId: request.headers.get("X-Request-ID"),
+    });
+  },
   async onResponse({ response }) {
     if (response.status === 401) {
       try {

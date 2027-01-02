@@ -12,6 +12,7 @@
     "check:env": "node scripts/check-public-env.mjs"
   },
   "dependencies": {
+    "@hookform/resolvers": "7.1.2",
     "@marketly/api-client": "workspace:*",
     "@supabase/ssr": "0.12.7",
     "@supabase/supabase-js": "2.120.0",
@@ -19,9 +20,11 @@
     "next": "15.5.29",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "react-hook-form": "7.95.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@tailwindcss/postcss": "4.3.5",
     "@testing-library/jest-dom": "6.10.0",
     "@testing-library/react": "16.3.3",
     "@types/node": "22.20.8",
@@ -31,6 +34,7 @@
     "eslint": "8.57.1",
     "eslint-config-next": "15.5.29",
     "jsdom": "31.3.0",
+    "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
     "vite": "7.3.8",
     "vitest": "4.1.12"

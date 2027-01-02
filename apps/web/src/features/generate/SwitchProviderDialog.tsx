@@ -70,6 +70,7 @@ export function SwitchProviderDialog({
     [credentials, currentProvider, models, output],
   );
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
   const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
   const isVisible = open && candidates.length > 0;
 
@@ -81,8 +82,20 @@ export function SwitchProviderDialog({
     }
     const previouslyFocused =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) {
+      if (typeof dialog.showModal === "function") {
+        dialog.showModal();
+      } else {
+        // jsdom has no modal dialogs.
+        dialog.setAttribute("open", "");
+      }
+    }
     cancelButtonRef.current?.focus();
     return () => {
+      if (dialog?.open && typeof dialog.close === "function") {
+        dialog.close();
+      }
       previouslyFocused?.focus();
     };
   }, [isVisible]);
@@ -106,18 +119,23 @@ export function SwitchProviderDialog({
     : undefined;
 
   return (
-    <div
-      role="dialog"
+    <dialog
+      ref={dialogRef}
       aria-modal="true"
       aria-labelledby="switch-provider-title"
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
+          e.preventDefault();
           e.stopPropagation();
           onClose();
         }
       }}
     >
-      <h2 id="switch-provider-title">
+      <h2 id="switch-provider-title" className="mb-3">
         Try with {PROVIDER_LABELS[candidate.provider]}
       </h2>
 
@@ -151,14 +169,14 @@ export function SwitchProviderDialog({
         .
       </p>
 
-      <div>
+      <div className="mt-6 flex flex-wrap justify-end gap-2">
         <button type="button" ref={cancelButtonRef} onClick={onClose}>
           Cancel
         </button>
-        <button type="button" onClick={() => onConfirm(candidate)}>
+        <button type="button" className="btn-main" onClick={() => onConfirm(candidate)}>
           Switch and generate
         </button>
       </div>
-    </div>
+    </dialog>
   );
 }

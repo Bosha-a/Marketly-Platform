@@ -41,12 +41,13 @@ export function CaptionEditor({
   return (
     <form
       aria-label={`Edit ${platform} post`}
+      className="grid gap-3"
       onSubmit={(e) => {
         e.preventDefault();
         void onSave(draft);
       }}
     >
-      <div>
+      <div className="grid gap-1">
         <label htmlFor="library-caption-editor">Caption</label>
         <textarea
           id="library-caption-editor"
@@ -66,7 +67,7 @@ export function CaptionEditor({
         </p>
       )}
 
-      <div>
+      <div className="flex flex-wrap gap-2">
         <button type="submit" disabled={isSaving}>
           {isSaving ? "Saving…" : "Save caption"}
         </button>

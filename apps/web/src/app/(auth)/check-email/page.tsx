@@ -10,11 +10,11 @@ export default async function CheckEmailPage({
   const email = typeof params.email === "string" ? params.email : "";
 
   return (
-    <main style={{ maxWidth: "24rem" }}>
+    <main className="grid gap-4">
       <h1>Check your email</h1>
       <p>Check your email to confirm your account.</p>
       <ResendConfirmationForm email={email} />
-      <p style={{ marginTop: "1rem" }}>
+      <p>
         <Link href="/sign-in">Back to sign in</Link>
       </p>
     </main>

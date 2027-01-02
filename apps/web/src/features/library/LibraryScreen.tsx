@@ -1,0 +1,66 @@
+"use client";
+
+import React, { useState } from "react";
+import { useBrandKits } from "@/features/generate/useSetup";
+import { DeleteContentDialog } from "./DeleteContentDialog";
+import { LibraryFilters } from "./LibraryFilters";
+import { LibraryGrid } from "./LibraryGrid";
+import { useContentItem } from "./useContentItem";
+import { useLibrary, type ContentListItem } from "./useLibrary";
+
+export function LibraryScreen() {
+  const library = useLibrary();
+  const brandKits = useBrandKits();
+  const [pendingDelete, setPendingDelete] = useState<ContentListItem | null>(null);
+  // No item is open here; this only provides the favorite and delete actions for the list.
+  const actions = useContentItem("");
+
+  return (
+    <>
+      <h1 className="mb-6">Library</h1>
+      <LibraryFilters
+        filters={library.filters}
+        kits={brandKits.data ?? []}
+        onChange={library.setFilters}
+      />
+      <LibraryGrid
+        items={library.items}
+        isLoading={library.isLoading}
+        isError={library.isError}
+        errorMessage={library.error?.message}
+        hasNextPage={library.hasNextPage}
+        isFetchingNextPage={library.isFetchingNextPage}
+        loadMoreErrorMessage={library.isFetchNextPageError ? library.error?.message : null}
+        hasActiveFilters={Object.keys(library.filters).length > 0}
+        onClearFilters={() => library.setFilters({})}
+        onLoadMore={() => void library.fetchNextPage()}
+        onRetry={() => void library.refetch()}
+        onToggleFavorite={(item) => {
+          void actions.toggleFavorite(item.id, !item.is_favorite).catch(() => undefined);
+        }}
+        onRequestDelete={(item) => {
+          actions.resetDeleteError();
+          setPendingDelete(item);
+        }}
+        favoriteErrors={actions.favoriteErrors}
+      />
+      {pendingDelete && (
+        <DeleteContentDialog
+          open
+          platform={pendingDelete.platform}
+          createdAt={pendingDelete.created_at}
+          captionPreview={pendingDelete.caption_preview}
+          isDeleting={actions.isDeleting}
+          errorMessage={actions.deleteError?.message ?? null}
+          onCancel={() => setPendingDelete(null)}
+          onConfirm={() => {
+            void actions
+              .deleteItem(pendingDelete.id)
+              .then(() => setPendingDelete(null))
+              .catch(() => undefined);
+          }}
+        />
+      )}
+    </>
+  );
+}
