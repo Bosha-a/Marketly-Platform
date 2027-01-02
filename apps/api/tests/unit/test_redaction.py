@@ -138,6 +138,9 @@ async def test_verification_failed_with_key_detail_logs_only_code_and_redacts_de
             return f"{self.code}: {self.detail}"
 
     class _StubStore:
+        async def admit_check(self, user_id: UUID) -> int:
+            return 0
+
         async def save(
             self,
             user_id: UUID,

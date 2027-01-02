@@ -87,11 +87,15 @@ class _StubRepo:
     existing_by_key: dict[str, Any] | None = None
     start_result: StartResult | None = None
     calls: list[str] = field(default_factory=list)
+    storage_full: bool = False
     slot_flags: list[bool] = field(default_factory=list)
 
     async def find_by_key(self, idem_key: str) -> dict[str, Any] | None:
         self.calls.append(f"find_by_key:{idem_key}")
         return self.existing_by_key
+
+    async def image_storage_full(self) -> bool:
+        return self.storage_full
 
     async def start(
         self,
@@ -499,3 +503,26 @@ async def test_slot_is_released_when_start_generation_raises() -> None:
     with pytest.raises(RuntimeError):
         await _svc_for(_BoomRepo(), runner).start(_sample_req(), None)
     assert runner.active_count(_USER_ID) == 0
+
+
+async def test_full_image_storage_is_refused_before_anything_starts() -> None:
+    req = _sample_req().model_copy(update={"output": "caption_and_image"})
+    repo = _StubRepo(storage_full=True)
+    runner = _StubRunner()
+    svc = GenerationService(
+        repo=repo,  # type: ignore[arg-type]
+        user=_make_user(),
+        settings=_make_settings(),
+        registry=_PassRegistry(),  # type: ignore[arg-type]
+        brand_kits=_PassBrandKits(),  # type: ignore[arg-type]
+        credentials=_PassCreds(),  # type: ignore[arg-type]
+        job_runner=runner,  # type: ignore[arg-type]
+        adapter_factory=lambda *_a, **_kw: None,  # type: ignore[arg-type,return-value]
+    )
+
+    with pytest.raises(ApiError) as exc_info:
+        await svc.start(req, None)
+    assert exc_info.value.status == 409
+    assert exc_info.value.code == "storage.limit_reached"
+    assert repo.calls == []
+    assert runner.submitted == []

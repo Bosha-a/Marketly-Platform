@@ -14,8 +14,8 @@ names are fixed by implementation plan Task 8; field-level rules belong to the o
 | 2 | GET | `/health/ready` | — | 200 `ReadinessOut` | 503 | 017 / plan Task 10 |
 | 3 | GET | `/me` | — | 200 `MeOut` | 401 | 003 |
 | 4 | GET | `/credentials` | — | 200 `CredentialsOut` (one `CredentialStatus` per provider) | 401 | 005 |
-| 5 | PUT | `/credentials/{provider}` | `CredentialPut` | 200 `CredentialStatus` | 401, 404, 422, 502 | 005 |
-| 6 | POST | `/credentials/{provider}/verify` | — | 200 `CredentialStatus` | 401, 404, 409, 502 | 005 |
+| 5 | PUT | `/credentials/{provider}` | `CredentialPut` | 200 `CredentialStatus` | 401, 404, 422, 429, 502 | 005 |
+| 6 | POST | `/credentials/{provider}/verify` | — | 200 `CredentialStatus` | 401, 404, 409, 429, 502 | 005 |
 | 7 | DELETE | `/credentials/{provider}` | — | 204 | 401, 404 | 005 |
 | 8 | GET | `/models` | — | 200 `ModelsOut` | 401 | 007 |
 | 9 | GET | `/brand-kits` | `PageParams` | 200 `Page[BrandKitOut]` | 400, 401, 422 | 008 |

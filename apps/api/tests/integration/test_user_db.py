@@ -93,12 +93,13 @@ async def test_user_db_enforces_rls_without_service_filters_us2_ac1_au_r12(
             )
         assert exc_info.value.code == "42501"
 
-        # Storage upload under A's prefix succeeds; under B's prefix fails.
-        await db_a.storage.from_("generated-images").upload(
-            uploaded_path,
-            _PNG_1X1,
-            {"content-type": "image/png"},
-        )
+        # Uploads need a running generation (abuse_limits), even under A's own prefix.
+        with pytest.raises(StorageApiError):
+            await db_a.storage.from_("generated-images").upload(
+                uploaded_path,
+                _PNG_1X1,
+                {"content-type": "image/png"},
+            )
         with pytest.raises(StorageApiError):
             await db_a.storage.from_("generated-images").upload(
                 f"{user_b.id}/{uuid4()}/evil.png",

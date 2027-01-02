@@ -1,6 +1,7 @@
 -- Feature 011: shape of generations.logo_overlay (constraint generations_logo_overlay_shape).
 begin;
 \ir _support/helpers.psql
+select pg_temp.allow_client_inserts();
 
 select plan(11);
 

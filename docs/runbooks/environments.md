@@ -85,7 +85,11 @@ Marketly El Posts maintains three isolated environments (`development`, `staging
 
 Configure the following in **Authentication** for both `marketly-supabase-staging` and `marketly-supabase-production`:
 
-1. Enable **Confirm email** (`enable_confirmations = true`) and set **Minimum password length** to `8`.
+1. Enable **Confirm email** (`enable_confirmations = true`). `supabase/config.jsonc` only configures the local stack, so set the same values here:
+   - **Minimum password length** `10`, **Password requirements** letters and digits.
+   - **Secure password change** and **Require current password when updating** on.
+   - **Access token expiry** `900` seconds.
+   - **Leaked password protection** on, if the plan includes it.
 2. Set **Site URL** to that environment's bare origin, `https://<domain>` (no path, no wildcard).
 3. Add `https://<domain>/**` to **Redirect URLs**. This is a separate setting: the Site URL is the default link target, and the Redirect URLs are the allowlist for `redirect_to`.
 4. Paste both email templates from `supabase/templates/confirmation.html` and `supabase/templates/recovery.html` into the Auth email template editor.

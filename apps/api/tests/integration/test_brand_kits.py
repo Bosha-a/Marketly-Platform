@@ -14,6 +14,7 @@ from pydantic import SecretStr
 from app.config import Settings
 from app.db.user_db import user_db_for
 from tests.integration.conftest import TestUser
+from tests.support.content import admin_db
 
 pytestmark = pytest.mark.anyio
 
@@ -268,9 +269,10 @@ async def test_delete_keeps_generation_snapshot(
     }
 
     db = user_db_for(user_a.id, SecretStr(user_a.token), integration_settings)
+    admin = admin_db(integration_settings)
     try:
         await (
-            db.table("generations")
+            admin.table("generations")
             .insert(
                 {
                     "id": gen_id,
@@ -302,6 +304,7 @@ async def test_delete_keeps_generation_snapshot(
         snap = cast(dict[str, Any], row["brand_kit_snapshot"])
         assert snap["name"] == "Snapshot Kit"
     finally:
+        await admin.aclose()
         await db.aclose()
 
 

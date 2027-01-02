@@ -14,7 +14,9 @@ def _make_settings(environment: str = "development", git_sha: str = "deadbeef") 
         supabase_anon_key="anon-key",
         supabase_service_role_key="service-role-key",
         database_url="postgresql://postgres:postgres@127.0.0.1:54322/postgres",
-        cors_origins="http://localhost:3000",
+        cors_origins="http://localhost:3000"
+        if environment == "development"
+        else "https://app.marketly.example",
         git_sha=git_sha,
     )
 
@@ -30,16 +32,12 @@ def test_health_returns_status_ok_and_commit() -> None:
     assert response.json() == {"status": "ok", "commit": "abc1234"}
 
 
-def test_docs_enabled_in_development_and_disabled_in_production() -> None:
-    """OpenAPI and Swagger docs must be disabled when ENVIRONMENT=production."""
+def test_docs_enabled_only_in_development() -> None:
     dev_app = create_app(_make_settings(environment="development"))
     assert dev_app.openapi_url == "/api/v1/openapi.json"
     assert dev_app.docs_url == "/api/v1/docs"
 
-    prod_app = create_app(_make_settings(environment="production"))
-    assert prod_app.openapi_url is None
-    assert prod_app.docs_url is None
-
-    prod_client = TestClient(prod_app)
-    assert prod_client.get("/api/v1/docs").status_code == 404
-    assert prod_client.get("/api/v1/openapi.json").status_code == 404
+    for environment in ("staging", "production"):
+        client = TestClient(create_app(_make_settings(environment=environment)))
+        assert client.get("/api/v1/docs").status_code == 404
+        assert client.get("/api/v1/openapi.json").status_code == 404

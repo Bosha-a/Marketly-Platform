@@ -127,6 +127,7 @@ async def test_credentials_replace_concurrent_verify_and_delete_us2(
     api: httpx.AsyncClient,
     integration_settings: Settings,
     user_a: TestUser,
+    user_b: TestUser,
 ) -> None:
     headers = {"Authorization": f"Bearer {user_a.token}"}
     secret_name = f"provider_key:{user_a.id}:openai"
@@ -227,6 +228,8 @@ async def test_credentials_replace_concurrent_verify_and_delete_us2(
     assert _query_vault(gemini_count) == "1"
 
     # Slow stored key + verify_timeout_s=1 -> POST verify returns 502 provider.timeout, details={}
+    # User B, because user A has used this minute's 10 key checks.
+    headers_b = {"Authorization": f"Bearer {user_b.token}"}
     slow_key = "fake-" + "slow-" + "0" * 11 + "5"
     slow_settings = integration_settings.model_copy(update={"verify_timeout_s": 1.0})
     slow_app = create_app(slow_settings)
@@ -241,11 +244,11 @@ async def test_credentials_replace_concurrent_verify_and_delete_us2(
         # then re-verify under 1s timeout.
         r_slow_save = await api.put(
             "/api/v1/credentials/openai",
-            headers=headers,
+            headers=headers_b,
             json={"api_key": slow_key},
         )
         assert r_slow_save.status_code == 200
-        ver_timeout = await slow_client.post("/api/v1/credentials/openai/verify", headers=headers)
+        ver_timeout = await slow_client.post("/api/v1/credentials/openai/verify", headers=headers_b)
         assert ver_timeout.status_code == 502
         err_body = ver_timeout.json()["error"]
         assert err_body["code"] == "provider.timeout"
@@ -293,3 +296,26 @@ async def test_slow_check_of_a_replaced_key_does_not_overwrite_its_replacement(
     openai = next(i for i in listing.json()["items"] if i["provider"] == "openai")
     assert openai["status"] == "invalid"
     assert openai["key_hint"] == "…0002"
+
+
+async def test_eleventh_key_check_in_a_minute_is_refused_for_that_user_only(
+    api: httpx.AsyncClient,
+    user_a: TestUser,
+    user_b: TestUser,
+) -> None:
+    async def save(user: TestUser) -> httpx.Response:
+        return await api.put(
+            "/api/v1/credentials/openai",
+            headers={"Authorization": f"Bearer {user.token}"},
+            json={"api_key": "fake-" + "valid-" + "0" * 12},
+        )
+
+    statuses = [(await save(user_a)).status_code for _ in range(5)]
+    statuses += [r.status_code for r in await asyncio.gather(*(save(user_a) for _ in range(10)))]
+    assert statuses.count(200) == 10
+    assert statuses.count(429) == 5
+
+    refused = await save(user_a)
+    assert refused.json()["error"]["code"] == "rate_limited.per_minute"
+    assert 1 <= int(refused.headers["Retry-After"]) <= 60
+    assert (await save(user_b)).status_code == 200

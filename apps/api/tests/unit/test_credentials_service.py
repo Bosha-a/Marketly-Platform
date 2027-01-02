@@ -50,6 +50,10 @@ class _FakeStore:
         self.revisions: dict[tuple[UUID, Provider], UUID] = {}
         self.checked_at: dict[tuple[UUID, Provider], datetime] = {}
         self.save_redacted_in_ctx = False
+        self.wait_s = 0
+
+    async def admit_check(self, user_id: UUID) -> int:
+        return self.wait_s
 
     async def save(self, user_id: UUID, provider: Provider, key: SecretStr, key_hint: str) -> UUID:
         self.events.append("store.save")
@@ -433,3 +437,23 @@ async def test_late_older_check_never_overwrites_a_newer_result_for_the_same_key
     assert new_result.status == "invalid"
     stored = next(i for i in await store.list(uid) if i.provider == Provider.OPENAI)
     assert stored.status == "invalid"
+
+
+async def test_key_checks_over_the_limit_are_refused_before_the_provider_is_called() -> None:
+    uid = uuid4()
+    store = _FakeStore()
+    verifier = _RecordingVerifier()
+    service = CredentialsService(_settings(), store=store, verifier=verifier)
+    store.wait_s = 42
+
+    for call in (
+        service.save(uid, Provider.OPENAI, SecretStr("fake-" + "key-" + "0" * 12)),
+        service.verify(uid, Provider.OPENAI),
+    ):
+        with pytest.raises(ApiError) as exc_info:
+            await call
+        assert exc_info.value.status == 429
+        assert exc_info.value.code == "rate_limited.per_minute"
+        assert exc_info.value.headers == {"Retry-After": "42"}
+    assert verifier.calls == []
+    assert store.secrets == {}

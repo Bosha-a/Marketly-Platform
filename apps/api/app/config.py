@@ -108,8 +108,12 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_cross_field_rules(self) -> Settings:
-        if self.environment == "production" and self.fake_providers:
-            raise ValueError("FAKE_PROVIDERS must be false when ENVIRONMENT=production")
+        if self.environment != "development" and self.fake_providers:
+            raise ValueError("FAKE_PROVIDERS must be false unless ENVIRONMENT=development")
+        if self.environment != "development" and any(
+            urlparse(origin).scheme != "https" for origin in self.cors_origins
+        ):
+            raise ValueError("CORS_ORIGINS must use https unless ENVIRONMENT=development")
         if (
             self.database_requires_verified_tls()
             and not (self.database_ssl_root_cert or "").strip()
@@ -146,6 +150,8 @@ def format_validation_errors(exc: ValidationError) -> list[str]:
             msg = msg.removeprefix("Value error, ")
         if not loc and "FAKE_PROVIDERS" in msg:
             var_name = "FAKE_PROVIDERS"
+        elif not loc and "CORS_ORIGINS" in msg:
+            var_name = "CORS_ORIGINS"
         elif not loc and "SUPABASE_JWT_SECRET" in msg:
             var_name = "SUPABASE_JWT_SECRET"
         else:

@@ -6,7 +6,7 @@ import { createServerSupabase } from "@/lib/supabase/server";
 export const metadata: Metadata = { title: "Account" };
 
 // Only these fixed strings are ever shown, so the query string cannot inject text.
-const NOTICES = new Set(["Your password was updated.", "Sign-out failed. Try again."]);
+const NOTICES = new Set(["Sign-out failed. Try again."]);
 
 export default async function AccountPage({
   searchParams,

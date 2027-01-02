@@ -1,6 +1,7 @@
 -- Feature 014: content_items.version_group_id trigger, deletion continuity, grants, and finish_generation errors (D1-D4, D7).
 begin;
 \ir _support/helpers.psql
+select pg_temp.allow_client_inserts();
 
 select plan(15);
 

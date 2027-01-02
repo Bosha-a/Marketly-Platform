@@ -38,6 +38,8 @@ export const ERROR_MESSAGES: Readonly<Record<string, string>> = {
   "brand_kit.limit_reached": "You've reached the Brand Kit limit. Delete one to add another.",
   "brand_kit.name_taken": "You already have a Brand Kit with this name.",
   "brand_kit.logo_missing": "This Brand Kit doesn't have the selected logo.",
+  "storage.limit_reached":
+    "Your image storage is full. Delete some posts with images, or generate a caption only.",
   "asset.too_large": "That image is too large.",
   "asset.unsupported_type": "That image type isn't supported.",
   "asset.not_found": "That image no longer exists.",

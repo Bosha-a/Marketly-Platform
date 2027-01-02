@@ -53,6 +53,10 @@ BRAND_KIT_LOGO_MISSING: Final = "brand_kit.logo_missing"
 BRAND_KIT_LOGO_MISSING_MESSAGE: Final = (
     "This Brand Kit doesn't have the selected logo. Upload it or choose another logo."
 )
+STORAGE_LIMIT_REACHED: Final = "storage.limit_reached"
+STORAGE_LIMIT_REACHED_MESSAGE: Final = (
+    "Your image storage is full. Delete some posts with images, or generate a caption only."
+)
 ASSET_TOO_LARGE: Final = "asset.too_large"
 ASSET_UNSUPPORTED_TYPE: Final = "asset.unsupported_type"
 ASSET_NOT_FOUND: Final = "asset.not_found"
@@ -96,6 +100,7 @@ ERROR_CODE_CATALOG: tuple[str, ...] = (
     BRAND_KIT_LIMIT_REACHED,
     BRAND_KIT_NAME_TAKEN,
     BRAND_KIT_LOGO_MISSING,
+    STORAGE_LIMIT_REACHED,
     ASSET_TOO_LARGE,
     ASSET_UNSUPPORTED_TYPE,
     ASSET_NOT_FOUND,

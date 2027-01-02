@@ -227,7 +227,7 @@ erDiagram
 | 0006 | Pillow for image sniffing, EXIF stripping, crop and overlay | BK-R4, R5, GEN-R17, R19 |
 | 0007 | The generation sweeper is a `pg_cron` job calling `public.sweep_interrupted_generations()` | It needs cross-user updates without adding a fourth service-role module (AU-R13) |
 | 0008 | Rate limiting and idempotency are enforced atomically in a Postgres function under a per-user advisory lock | Correct across restarts; no Redis needed for v1 |
-| 0009 | `FAKE_PROVIDERS=true` swaps in deterministic fake adapters and `models.fake.yaml`; config refuses it in production | Needed for E2E on every PR (QA-R6) |
+| 0009 | `FAKE_PROVIDERS=true` swaps in deterministic fake adapters and `models.fake.yaml`; config refuses it outside development | Needed for E2E on every PR (QA-R6) |
 | 0010 | HS256 vs JWKS: record which signing mode each Supabase project uses (AU-R7) | Required by the spec |
 
 **Interpretations to confirm with the owner:**

@@ -3,7 +3,11 @@ import { safeNext } from "@/lib/auth/safe-next";
 import { SignInForm } from "./sign-in-form";
 
 // Only these fixed strings are ever shown, so the query string cannot inject text.
-const NOTICES = new Set(["Signed out here, but the server session may still be active."]);
+const NOTICES = new Set([
+  "Signed out here, but the server session may still be active.",
+  "Email confirmed. Sign in to continue.",
+  "Your password was updated. Sign in with it.",
+]);
 
 export const metadata: Metadata = { title: "Sign in" };
 

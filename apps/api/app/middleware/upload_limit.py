@@ -1,12 +1,15 @@
-"""Pure ASGI body-size guard for logo upload routes (T024, research R3).
+"""Pure ASGI body-size guard for every route (009 research R3; security audit 2027-01-02).
 
-Starlette parses (and spools to disk) the whole multipart body before the route runs, so the
-5 MB check in the service comes too late to protect the server. This middleware caps the body
-at 6 MB on ``PUT /api/v1/brand-kits/{id}/logos/{kind}``:
+FastAPI reads a JSON body before it checks the bearer token, so without a cap anyone could make
+the server hold a huge body in memory. This middleware caps the body of every request:
 
-- a declared ``Content-Length`` over the cap is refused before any byte is read;
-- otherwise (including ``Transfer-Encoding: chunked``) the received bytes are counted, and the
-  request is cut off as soon as they pass the cap.
+- 6 MB on ``PUT /api/v1/brand-kits/{id}/logos/{kind}`` (``asset.too_large``);
+- 512 KB everywhere else (``request.too_large``). The largest valid body is a 63,206 character
+  Facebook caption, about 380 KB when every character is JSON-escaped.
+
+A declared ``Content-Length`` over the cap is refused before any byte is read. Otherwise
+(including ``Transfer-Encoding: chunked``) the received bytes are counted, and the request is cut
+off as soon as they pass the cap.
 """
 
 from __future__ import annotations
@@ -15,35 +18,37 @@ import re
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.errors import ASSET_TOO_LARGE, build_error_response
+from app.errors import ASSET_TOO_LARGE, REQUEST_TOO_LARGE, build_error_response
 
 MAX_LOGO_UPLOAD_BODY_BYTES = 6 * 1024 * 1024
+MAX_BODY_BYTES = 512 * 1024
 _LOGO_PUT_PATH_RE = re.compile(r"^/api/v1/brand-kits/[^/]+/logos/[^/]+$")
-_TOO_LARGE_MESSAGE = "Logo file is too large. Maximum size is 5 MB."
 
 
 class _BodyTooLargeError(Exception):
     """Raised from ``receive`` once the streamed body passes the cap."""
 
 
-class LogoUploadLimitMiddleware:
-    """Refuse logo upload bodies over 6 MB with 413 ``asset.too_large``."""
+class BodyLimitMiddleware:
+    """Refuse request bodies over the route's cap with 413."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if not (
-            scope["type"] == "http"
-            and scope.get("method") == "PUT"
-            and _LOGO_PUT_PATH_RE.fullmatch(str(scope.get("path", "")))
-        ):
+        if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
+        is_logo = scope.get("method") == "PUT" and bool(
+            _LOGO_PUT_PATH_RE.fullmatch(str(scope.get("path", "")))
+        )
+        limit = MAX_LOGO_UPLOAD_BODY_BYTES if is_logo else MAX_BODY_BYTES
+        too_large = _too_large(is_logo=is_logo)
+
         content_length = _parse_content_length(scope)
-        if content_length is not None and content_length > MAX_LOGO_UPLOAD_BODY_BYTES:
-            await _too_large()(scope, receive, send)
+        if content_length is not None and content_length > limit:
+            await too_large(scope, receive, send)
             return
 
         received = 0
@@ -55,7 +60,7 @@ class LogoUploadLimitMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > MAX_LOGO_UPLOAD_BODY_BYTES:
+                if received > limit:
                     exceeded = True
                     raise _BodyTooLargeError
             return message
@@ -66,7 +71,7 @@ class LogoUploadLimitMiddleware:
                 # FastAPI turns a body-parsing failure into its own 400; send the 413 instead.
                 if message["type"] == "http.response.start" and not response_started:
                     response_started = True
-                    await _too_large()(scope, receive, send)
+                    await too_large(scope, receive, send)
                 return
             if message["type"] == "http.response.start":
                 response_started = True
@@ -77,11 +82,19 @@ class LogoUploadLimitMiddleware:
         except _BodyTooLargeError:
             if response_started:
                 raise
-            await _too_large()(scope, receive, send)
+            await too_large(scope, receive, send)
 
 
-def _too_large() -> ASGIApp:
-    return build_error_response(status=413, code=ASSET_TOO_LARGE, message=_TOO_LARGE_MESSAGE)
+def _too_large(*, is_logo: bool) -> ASGIApp:
+    if is_logo:
+        return build_error_response(
+            status=413,
+            code=ASSET_TOO_LARGE,
+            message="Logo file is too large. Maximum size is 5 MB.",
+        )
+    return build_error_response(
+        status=413, code=REQUEST_TOO_LARGE, message="Request body is too large."
+    )
 
 
 def _parse_content_length(scope: Scope) -> int | None:
