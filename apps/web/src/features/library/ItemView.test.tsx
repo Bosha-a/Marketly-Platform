@@ -192,7 +192,7 @@ describe("ItemView", () => {
 
     writeTextMock.mockRejectedValueOnce(new Error("Denied"));
     fireEvent.click(screen.getByRole("button", { name: /copy|copied/i }));
-    expect(await screen.findByText(/copy failed/i)).toBeInTheDocument();
+    expect(await screen.findByLabelText(/blocked copying/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /revert/i }));
     await waitFor(() => {

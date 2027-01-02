@@ -109,7 +109,7 @@ describe("ApiKeysScreen", () => {
     show(missing("openai"));
     let finish: (value: unknown) => void = () => undefined;
     api.PUT.mockReturnValue(new Promise((resolve) => (finish = resolve)));
-    const { region } = await typeKey(/Add OpenAI key/);
+    const { region } = await typeKey(/Add key for OpenAI/);
     const button = region.getByRole("button", { name: "Checking your key…" }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
     expect(api.PUT).toHaveBeenCalledWith("/api/v1/credentials/{provider}", {
@@ -125,7 +125,7 @@ describe("ApiKeysScreen", () => {
   it("names the expected prefix for a badly formatted key", async () => {
     show(missing("openai"));
     api.PUT.mockResolvedValue(failure("credentials.bad_format", 422));
-    const { region, input } = await typeKey(/Add OpenAI key/);
+    const { region, input } = await typeKey(/Add key for OpenAI/);
     expect(await region.findByText(/it should start with sk-/)).toBeTruthy();
     expect(input.getAttribute("aria-invalid")).toBe("true");
   });
@@ -133,7 +133,7 @@ describe("ApiKeysScreen", () => {
   it("asks for a key when the field is empty and sends nothing", async () => {
     show(missing("openai"));
     const region = within(await card());
-    fireEvent.click(region.getByRole("button", { name: "Add OpenAI key" }));
+    fireEvent.click(region.getByRole("button", { name: "Add key for OpenAI" }));
     fireEvent.click(region.getByRole("button", { name: "Save key" }));
     expect(region.getByText("Paste your OpenAI API key.")).toBeTruthy();
     expect(api.PUT).not.toHaveBeenCalled();
@@ -147,7 +147,7 @@ describe("ApiKeysScreen", () => {
       });
       return failure("provider.timeout", 502, { key_saved: true });
     });
-    const { region } = await typeKey(/Add OpenAI key/);
+    const { region } = await typeKey(/Add key for OpenAI/);
     expect((await region.findByRole("alert")).textContent).toBe(
       "Your key was saved, but we couldn't reach OpenAI. Try again.",
     );
@@ -206,7 +206,7 @@ describe("API key leaks (KEY-R6)", () => {
     );
     show(missing("openai"));
     api.PUT.mockResolvedValue(reply);
-    const { input } = await typeKey(/Add OpenAI key/);
+    const { input } = await typeKey(/Add key for OpenAI/);
     expect(input.type).toBe("password");
     for (const [name, value] of [
       ["name", "api_key"],

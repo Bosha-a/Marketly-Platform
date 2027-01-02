@@ -99,3 +99,8 @@ Confirmation and recovery emails link to `/auth/confirm` on the web app (`supaba
 2. **To retire `/auth/confirm`:** first change the hosted templates, then wait at least the email link lifetime (one hour) for outstanding links to expire, and only then deploy the web build without the route.
 3. **If a broken deployment already shipped:** redeploy a build that has `/auth/confirm`. Users whose link failed can request a new one: `/forgot-password` for a reset, and the resend button on `/auth/error` or `/check-email` for a confirmation.
 
+### 6. Support Address
+
+The Account page shows `SUPPORT_EMAIL` from `apps/web/src/lib/constants.ts` for account deletion
+requests. It is `null` until the owner chooses an address, and must be set before launch. It is public,
+so use a product address.

@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import type { components } from "@marketly/api-client";
 
+import { Dialog } from "@/components/Dialog";
 import { getProviderModels, getValidProviders } from "./ModelPicker";
 import { PROVIDER_LABELS } from "./nextSteps";
 
@@ -70,35 +71,7 @@ export function SwitchProviderDialog({
     [credentials, currentProvider, models, output],
   );
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
   const isVisible = open && candidates.length > 0;
-
-  // On open, move focus into the dialog (to the non-destructive Cancel action);
-  // on close, give it back to whatever had it before.
-  useEffect(() => {
-    if (!isVisible) {
-      return;
-    }
-    const previouslyFocused =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) {
-      if (typeof dialog.showModal === "function") {
-        dialog.showModal();
-      } else {
-        // jsdom has no modal dialogs.
-        dialog.setAttribute("open", "");
-      }
-    }
-    cancelButtonRef.current?.focus();
-    return () => {
-      if (dialog?.open && typeof dialog.close === "function") {
-        dialog.close();
-      }
-      previouslyFocused?.focus();
-    };
-  }, [isVisible]);
 
   if (!isVisible) {
     return null;
@@ -119,26 +92,7 @@ export function SwitchProviderDialog({
     : undefined;
 
   return (
-    <dialog
-      ref={dialogRef}
-      aria-modal="true"
-      aria-labelledby="switch-provider-title"
-      onCancel={(e) => {
-        e.preventDefault();
-        onClose();
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          e.stopPropagation();
-          onClose();
-        }
-      }}
-    >
-      <h2 id="switch-provider-title" className="mb-3">
-        Try with {PROVIDER_LABELS[candidate.provider]}
-      </h2>
-
+    <Dialog title={`Try with ${PROVIDER_LABELS[candidate.provider]}`} onClose={onClose}>
       {candidates.length > 1 && (
         <label htmlFor="switch-provider-select">
           Provider
@@ -170,13 +124,13 @@ export function SwitchProviderDialog({
       </p>
 
       <div className="mt-6 flex flex-wrap justify-end gap-2">
-        <button type="button" ref={cancelButtonRef} onClick={onClose}>
+        <button type="button" data-autofocus onClick={onClose}>
           Cancel
         </button>
         <button type="button" className="btn-main" onClick={() => onConfirm(candidate)}>
           Switch and generate
         </button>
       </div>
-    </dialog>
+    </Dialog>
   );
 }

@@ -147,7 +147,7 @@ export function KeyCard({ provider, credential, onSave, onVerify, onRemove }: Ke
           ) : (
             <button
               type="button"
-              aria-label={`Add ${provider.name} key`}
+              aria-label={`Add key for ${provider.name}`}
               onClick={() => setEditing(true)}
             >
               Add key

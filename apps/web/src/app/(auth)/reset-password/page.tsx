@@ -1,6 +1,9 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { ResetPasswordForm } from "./reset-password-form";
+
+export const metadata: Metadata = { title: "Set a new password" };
 
 export default async function ResetPasswordPage() {
   const supabase = await createServerSupabase();

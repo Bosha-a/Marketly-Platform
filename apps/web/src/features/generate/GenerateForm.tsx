@@ -45,6 +45,8 @@ export interface GenerateFormProps {
   client?: GenerateFormApiClient;
   refreshToken?: () => Promise<string | null>;
   onSubmitted: (generation: GenerationOut, request: GenerationCreate) => void;
+  /** The API refused the request, with its error code. */
+  onRefused?: (code: string) => void;
 }
 
 const RATE_LIMIT_CODES: ReadonlySet<string> = new Set([
@@ -79,6 +81,7 @@ export function GenerateForm({
   client,
   refreshToken = refreshAccessToken,
   onSubmitted,
+  onRefused,
 }: GenerateFormProps) {
   const apiClient = client ?? (api as unknown as GenerateFormApiClient);
 
@@ -266,6 +269,7 @@ export function GenerateForm({
       }
       if (result.error) {
         setSubmitError(result.error.error);
+        onRefused?.(result.error.error.code);
         if (result.response.status === 429 && RATE_LIMIT_CODES.has(result.error.error.code)) {
           const rawDelay = result.error.error.details?.retry_after_s;
           const delayS = typeof rawDelay === "number" && rawDelay > 0 ? rawDelay : 10;

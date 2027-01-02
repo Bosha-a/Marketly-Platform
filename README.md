@@ -68,7 +68,18 @@ Local seed account (local development only, created by `supabase/seed.sql`):
 | `pnpm dev:setup` | Install frozen dependencies, create `.env` files, and populate local Supabase keys |
 | `pnpm dev:start` | Start local Supabase, API (`:8000`), and web (`:3000`) |
 | `pnpm dev:reset-db` | Reset local database, apply migrations, and load `seed.sql` |
+| `pnpm --filter web e2e` | Check accessibility, keyboard use and screen sizes in a real browser (see below) |
 | `pnpm dev:stop` | Stop local API, web, and Supabase containers |
+
+### 4. Browser Checks
+
+Install the test browser once with `pnpm --filter web exec playwright install chromium`, then run
+`pnpm --filter web e2e`. They need local Supabase and an API started with `FAKE_PROVIDERS=true`.
+
+- An API or web app that is already running is reused. Otherwise the tests start both, and the web
+  app needs `pnpm --filter web build` first.
+- The tests create their own users and delete them afterwards. They refuse to run against a Supabase
+  that isn't on this computer.
 
 ## Troubleshooting
 

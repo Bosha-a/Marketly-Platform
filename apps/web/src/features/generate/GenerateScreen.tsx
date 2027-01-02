@@ -6,6 +6,7 @@ import type { components } from "@marketly/api-client";
 import { ErrorNotice } from "@/components/ErrorNotice";
 import { Checklist } from "@/features/onboarding/Checklist";
 import { contentKeys } from "@/features/library/useLibrary";
+import { refreshModelsAfter } from "@/features/models/useModels";
 import { useNewPostKey } from "@/features/shell/AppShell";
 import { api } from "@/lib/api";
 import { errorText, unwrap } from "@/lib/errors";
@@ -85,7 +86,8 @@ function GenerateWorkspace() {
           credentials={credentials}
           models={models}
           isLoading={setup.isLoading}
-          onSubmitted={(created, request) => {
+          onRefused={(code) => refreshModelsAfter(queryClient, code)}
+        onSubmitted={(created, request) => {
             switchProvider.reset();
             setActive({ id: created.id, request });
           }}

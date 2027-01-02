@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React from "react";
+import { Dialog } from "@/components/Dialog";
 import { formatLocalDate, PLATFORM_LABELS, previewOf } from "./display";
 import type { Platform } from "./useLibrary";
 
@@ -15,13 +16,7 @@ export interface DeleteContentDialogProps {
   onConfirm: () => void;
 }
 
-/**
- * Native `<dialog>` confirmation for deleting a content item.
- *
- * `showModal()` makes the page behind it inert, traps focus and adds the backdrop. The dialog
- * must not carry the `open` attribute when it mounts: `showModal()` refuses a dialog that is
- * already open (non-modally), which would leave the page behind it clickable.
- */
+/** Names the post by platform, date and first words before deleting it (FE-R9). */
 export function DeleteContentDialog({
   open,
   platform,
@@ -32,34 +27,6 @@ export function DeleteContentDialog({
   onCancel,
   onConfirm,
 }: DeleteContentDialogProps) {
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
-
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const previouslyFocused =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) {
-      if (typeof dialog.showModal === "function") {
-        dialog.showModal();
-      } else {
-        // jsdom and very old browsers: fall back to a non-modal open dialog.
-        dialog.setAttribute("open", "");
-      }
-    }
-    cancelButtonRef.current?.focus();
-
-    return () => {
-      if (dialog && typeof dialog.close === "function" && dialog.open) {
-        dialog.close();
-      }
-      previouslyFocused?.focus();
-    };
-  }, [open]);
-
   if (!open) {
     return null;
   }
@@ -67,55 +34,17 @@ export function DeleteContentDialog({
   const dateLabel = formatLocalDate(createdAt);
   const snippet = previewOf(captionPreview, 80);
 
-  function handleKeyDown(e: React.KeyboardEvent<HTMLDialogElement>) {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      if (!isDeleting) {
-        onCancel();
-      }
-      return;
-    }
-    if (e.key !== "Tab" || !dialogRef.current) {
-      return;
-    }
-    const focusables = Array.from(
-      dialogRef.current.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      ),
-    );
-    if (focusables.length === 0) {
-      return;
-    }
-    const first = focusables[0]!;
-    const last = focusables[focusables.length - 1]!;
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
-  }
-
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby="delete-content-title"
-      aria-describedby="delete-content-description"
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!isDeleting) {
-          onCancel();
-        }
-      }}
-      onKeyDown={handleKeyDown}
+    <Dialog
+      title={`Delete ${PLATFORM_LABELS[platform]} post?`}
+      busy={isDeleting}
+      onClose={onCancel}
     >
-      <h2 id="delete-content-title">Delete {PLATFORM_LABELS[platform]} post?</h2>
       <p>
         Created on <time dateTime={createdAt}>{dateLabel}</time>
       </p>
       <p dir="auto">{snippet}</p>
-      <p id="delete-content-description">
+      <p>
         This permanently deletes the post. It can&apos;t be undone.
       </p>
 
@@ -124,7 +53,7 @@ export function DeleteContentDialog({
       <div className="mt-6 flex flex-wrap justify-end gap-2">
         <button
           type="button"
-          ref={cancelButtonRef}
+          data-autofocus
           onClick={onCancel}
           disabled={isDeleting}
         >
@@ -134,6 +63,6 @@ export function DeleteContentDialog({
           {isDeleting ? "Deleting…" : "Confirm delete"}
         </button>
       </div>
-    </dialog>
+    </Dialog>
   );
 }

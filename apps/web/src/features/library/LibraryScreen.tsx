@@ -20,7 +20,8 @@ export function LibraryScreen() {
   return (
     <>
       <h1 className="mb-6">Library</h1>
-      <Checklist />
+      {/* When the library itself fails, its own error is enough. */}
+      {!library.isError && <Checklist />}
       <LibraryFilters
         filters={library.filters}
         kits={brandKits.data ?? []}

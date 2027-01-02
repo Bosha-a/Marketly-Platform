@@ -1,5 +1,8 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { ResendConfirmationForm } from "../../(auth)/check-email/resend-form";
+
+export const metadata: Metadata = { title: "Link expired" };
 
 export default async function AuthErrorPage({
   searchParams,
